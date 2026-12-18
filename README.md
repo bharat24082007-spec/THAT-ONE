@@ -1,8 +1,8 @@
 # THAT ONE
 
-**Point from anywhere.** · 0.0.1-dev · Phase 0 Foundation
+**Point from anywhere.** · 0.1.0-dev · Experimental Phase 1
 
-[Download the Phase 0 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.0.1-dev/THAT-ONE-0.0.1-dev.apk)
+[Download the Phase 1 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.1.0-dev/THAT-ONE-0.1.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.1.0-dev/THAT-ONE-0.1.0-dev.apk.sha256)
 
 Capture or import a reference photo, tap a distinctive point, and aim the rear camera at the scene. A ring marks the point when successive frames agree. The ring disappears as soon as a processed frame fails validation, when tracking expires, or when the camera pauses.
 
@@ -13,7 +13,7 @@ Capture or import a reference photo, tap a distinctive point, and aim the rear c
 | Uncertain | The app needs stronger evidence and hides the ring. |
 | Lost | The app previously matched and has since missed several frames or stopped receiving fresh evidence. |
 
-Start with a textured, flat subject such as a printed label. Select a distinctive corner or printed detail with visible texture around it. Keep the selection away from the image edge. The app uses the Android photo picker and holds the working photo in memory. OpenCV runs on the device without ARCore.
+Start with a textured, flat subject such as a printed label. Select a distinctive corner or printed detail with visible surroundings, away from the image edge. The app keeps one photo and point in private app storage. Use **Delete photo** to clear the session and start again. OpenCV runs on the device without ARCore. A match indicates visual correspondence. An identical replacement can produce the same pixels as the original object.
 
 ## Build and install
 
@@ -32,8 +32,9 @@ On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Connected tests 
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Research and dependency review](docs/RESEARCH.md)
-- [Benchmarks and verification](docs/BENCHMARK.md)
-- [Known limitations and Phase 1 recommendations](docs/PHASE-1.md)
+- [Phase 1 experiments and verification](docs/PHASE-1-RESULTS.md)
+- [Phase 0 benchmarks](docs/BENCHMARK.md)
+- [Physical rear-camera protocol](docs/PHYSICAL-TEST.md)
 - [Third-party notices](app/src/main/assets/notices/THIRD-PARTY-NOTICES.txt)
 
-The Phase 0 prototype keeps the browser recipient flow and temporary sharing links in the product roadmap. The feasibility decision depends on physical-device evidence.
+Physical-device verification and the independent 300-clip reliability gate are pending. Browser participation and temporary sharing links remain on the roadmap.

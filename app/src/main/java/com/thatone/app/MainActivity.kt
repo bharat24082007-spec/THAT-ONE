@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -94,6 +95,17 @@ class MainActivity : ComponentActivity() {
         val workspace by model.workspace.collectAsStateWithLifecycle()
         var pendingCamera by rememberSaveable { mutableStateOf<Page?>(null) }
         var permissionDenied by rememberSaveable { mutableStateOf(false) }
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
+        if (confirmDelete) AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete saved photo?") },
+            text = { Text("This clears the photo and selected point from THAT ONE.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDelete = false
+                model.deleteReference()
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val destination = pendingCamera
             pendingCamera = null
@@ -122,11 +134,15 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Wordmark()
-                    if (workspace.page != Page.Home) {
+                    if (workspace.page == Page.Capture || workspace.page == Page.Locate) {
                         TextButton(onClick = {
                             permissionDenied = false
                             model.back()
-                        }) { Text("Back") }
+                        }, enabled = !workspace.loading) { Text("Back") }
+                    } else if (workspace.page == Page.Select || workspace.restoreFailed && !workspace.loading) {
+                        TextButton(onClick = { confirmDelete = true }, enabled = !workspace.loading) {
+                            Text("Delete photo")
+                        }
                     }
                 }
 
@@ -141,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     when (workspace.page) {
                         Page.Home -> Home(
                             workspace.loading,
+                            workspace.restoreFailed,
                             workspace.error,
                             capture = { openCamera(Page.Capture) },
                             importPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -156,8 +173,10 @@ class MainActivity : ComponentActivity() {
                                 reference = workspace.reference.takeIf { locate },
                                 selected = workspace.selection.takeIf { locate },
                                 error = workspace.error,
+                                saving = workspace.loading,
                                 onCaptured = model::captured,
                                 onError = model::cameraError,
+                                onRetry = { model.clearError() },
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                                     .padding(bottom = 16.dp).clip(RoundedCornerShape(22.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -171,9 +190,10 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                             )
                             ReferencePhoto(checkNotNull(workspace.reference), workspace.selection, model::select, Modifier.weight(1f))
+                            if (workspace.error != null) CameraNotice(checkNotNull(workspace.error))
                             Button(
                                 onClick = { openCamera(Page.Locate) },
-                                enabled = workspace.selection != null,
+                                enabled = workspace.selection != null && !workspace.loading && workspace.error == null,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).heightIn(min = 50.dp),
                             ) { Text("Locate with camera") }
                         }
@@ -205,7 +225,7 @@ private fun Wordmark() {
 }
 
 @Composable
-private fun Home(loading: Boolean, error: String?, capture: () -> Unit, importPhoto: () -> Unit) {
+private fun Home(loading: Boolean, restoreFailed: Boolean, error: String?, capture: () -> Unit, importPhoto: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 18.dp),
@@ -239,10 +259,10 @@ private fun Home(loading: Boolean, error: String?, capture: () -> Unit, importPh
         }
         Spacer(Modifier.height(2.dp))
         if (error != null) Text(error, color = colors.error)
-        Button(capture, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading) {
+        Button(capture, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
             Text("Capture reference")
         }
-        OutlinedButton(importPhoto, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading) {
+        OutlinedButton(importPhoto, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
             Text(if (loading) "Opening photo…" else "Import photo")
         }
     }

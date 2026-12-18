@@ -9,7 +9,7 @@ data class UnitPoint(val x: Double, val y: Double) {
 
 enum class TrackingState { Searching, Matched, Uncertain, Lost }
 
-enum class Rejection { Features, Geometry, LocalSupport, Appearance, OutsideView }
+enum class Rejection { Features, Geometry, LocalSupport, Appearance, Context, OutsideView }
 
 sealed interface FrameMatch {
     data class Accepted(val point: UnitPoint) : FrameMatch

@@ -1,42 +1,35 @@
 package com.thatone.app
 
+import android.graphics.Matrix
 import android.graphics.Rect
 import com.thatone.vision.UnitPoint
 
-/** Converts normalized coordinates in the rotated analysis buffer into the displayed crop. */
-internal fun toPreviewPoint(
-    upright: UnitPoint,
-    rotation: Int,
-    width: Int,
-    height: Int,
-    crop: Rect,
-): UnitPoint? {
-    return toPreviewPoint(upright, rotation, width, height, crop.left, crop.top, crop.width(), crop.height())
+/** The analyzer snapshots buffer geometry before closing its ImageProxy. */
+internal data class FrameGeometry(
+    val rotation: Int,
+    val crop: Rect,
+    val sensorToBuffer: Matrix,
+) {
+    fun toPreviewPoint(upright: UnitPoint, sensorToView: Matrix, viewWidth: Int, viewHeight: Int): UnitPoint? {
+        if (!upright.inBounds()) return null
+        val raw = rawPoint(upright, rotation)
+        val xy = floatArrayOf(
+            (crop.left + raw.x * crop.width()).toFloat(),
+            (crop.top + raw.y * crop.height()).toFloat(),
+        )
+        val bufferToSensor = Matrix()
+        if (!sensorToBuffer.invert(bufferToSensor) || viewWidth <= 0 || viewHeight <= 0) return null
+        bufferToSensor.mapPoints(xy)
+        sensorToView.mapPoints(xy)
+        return UnitPoint(xy[0].toDouble() / viewWidth, xy[1].toDouble() / viewHeight)
+            .takeIf(UnitPoint::inBounds)
+    }
 }
 
-internal fun toPreviewPoint(
-    upright: UnitPoint,
-    rotation: Int,
-    width: Int,
-    height: Int,
-    left: Int,
-    top: Int,
-    cropWidth: Int,
-    cropHeight: Int,
-): UnitPoint? {
-    if (cropWidth <= 0 || cropHeight <= 0) return null
-    val raw = rotatePoint(upright, (360 - rotation) % 360)
-    val cropped = UnitPoint(
-        (raw.x * width - left) / cropWidth,
-        (raw.y * height - top) / cropHeight,
-    )
-    return rotatePoint(cropped, rotation).takeIf(UnitPoint::inBounds)
-}
-
-private fun rotatePoint(point: UnitPoint, degrees: Int): UnitPoint = when (degrees) {
+internal fun rawPoint(point: UnitPoint, rotation: Int): UnitPoint = when (rotation) {
     0 -> point
-    90 -> UnitPoint(1 - point.y, point.x)
+    90 -> UnitPoint(point.y, 1 - point.x)
     180 -> UnitPoint(1 - point.x, 1 - point.y)
-    270 -> UnitPoint(point.y, 1 - point.x)
+    270 -> UnitPoint(1 - point.y, point.x)
     else -> error("Unsupported camera rotation")
 }

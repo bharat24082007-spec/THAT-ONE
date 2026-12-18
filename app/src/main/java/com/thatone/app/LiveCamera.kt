@@ -1,6 +1,8 @@
 package com.thatone.app
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -51,6 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.thatone.vision.FrameMatch
+import com.thatone.vision.LIVE_MATCHER
 import com.thatone.vision.Rejection
 import com.thatone.vision.Relocator
 import com.thatone.vision.TrackingDisplay
@@ -66,13 +69,17 @@ import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 
+private const val VISION_LOG_TAG = "ThatOneVision"
+
 @Composable
 internal fun LiveCamera(
     reference: Bitmap?,
     selected: UnitPoint?,
     error: String?,
+    saving: Boolean,
     onCaptured: (Bitmap) -> Unit,
     onError: (String) -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -111,12 +118,22 @@ internal fun LiveCamera(
             checkNotNull(reference),
             checkNotNull(selected),
             generation,
-            report = { result, observedAt, frameGeneration ->
+            report = { result, frameGeometry, observedAt, frameGeneration ->
                 main.execute {
                     if (active.get() && generation.get() == frameGeneration &&
                         owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                     ) {
-                        display = gate.update(result, observedAt, SystemClock.elapsedRealtime())
+                        val mapped = if (result is FrameMatch.Accepted && frameGeometry != null) {
+                            view.sensorToViewTransform?.let {
+                                frameGeometry.toPreviewPoint(result.point, it, view.width, view.height)
+                            }?.let(FrameMatch::Accepted) ?: FrameMatch.Rejected(Rejection.OutsideView)
+                        } else result
+                        val now = SystemClock.elapsedRealtime()
+                        display = gate.update(mapped, observedAt, now)
+                        if (Log.isLoggable(VISION_LOG_TAG, Log.DEBUG)) {
+                            val decision = (mapped as? FrameMatch.Rejected)?.reason?.name ?: "Accepted"
+                            Log.d(VISION_LOG_TAG, "$decision,${now - observedAt},${display.state}")
+                        }
                     }
                 }
             },
@@ -180,7 +197,7 @@ internal fun LiveCamera(
                     camera = boundCamera
                     boundCamera.cameraInfo.cameraState.observe(owner, observer)
                     if (secondary is ImageCapture) {
-                        takePhoto = {
+                        fun capture() {
                             takePhoto = null
                             val captureGeneration = generation.get()
                             secondary.takePicture(main, object : ImageCapture.OnImageCapturedCallback() {
@@ -192,14 +209,15 @@ internal fun LiveCamera(
                                     worker.execute {
                                         val outcome = runCatching { image.use(::decodeCapture) }
                                         main.execute {
+                                            if (active.get()) takePhoto = ::capture
                                             if (!active.get()) {
                                                 outcome.getOrNull()?.recycle()
                                             } else if (captureGeneration != generation.get()) {
                                                 outcome.getOrNull()?.recycle()
-                                                onCurrentError("Capture interrupted. Go back and reopen the camera.")
+                                                onCurrentError("Capture interrupted. Try taking it again.")
                                             } else {
                                                 outcome.fold(onCurrentCapture) {
-                                                    onCurrentError("Couldn’t read the capture. Go back and try again.")
+                                                    onCurrentError("Couldn’t read the capture. Try taking it again.")
                                                 }
                                             }
                                         }
@@ -207,10 +225,14 @@ internal fun LiveCamera(
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
-                                    if (active.get()) onCurrentError("Couldn’t capture a photo. Go back and try again.")
+                                    if (active.get()) {
+                                        takePhoto = ::capture
+                                        onCurrentError("Couldn’t capture a photo. Try again.")
+                                    }
                                 }
                             })
                         }
+                        takePhoto = ::capture
                     }
                 } catch (_: Exception) {
                     if (active.get()) onCurrentError("Back camera unavailable. Go back to select or import a photo.")
@@ -247,9 +269,12 @@ internal fun LiveCamera(
             if (tracking && error == null) TrackingBadge(display.state)
             if (error != null) CameraNotice(error)
             if (!tracking) Button(
-                onClick = { takePhoto?.invoke() },
-                enabled = takePhoto != null && error == null,
-            ) { Text("Take photo") }
+                onClick = {
+                    onRetry()
+                    takePhoto?.invoke()
+                },
+                enabled = takePhoto != null && !saving,
+            ) { Text(if (saving) "Saving photo…" else "Take photo") }
         }
     }
 }
@@ -287,17 +312,20 @@ private fun previewGeometry(view: PreviewView): PreviewGeometry? {
 }
 
 private fun decodeCapture(image: ImageProxy): Bitmap {
-    val buffer = image.planes.first().buffer
+    val buffer = image.planes.first().buffer.duplicate()
     val jpeg = ByteArray(buffer.remaining())
     buffer.get(jpeg)
-    return decodeReference({ ByteArrayInputStream(jpeg) }, image.imageInfo.rotationDegrees)
+    return decodeReference(
+        { ByteArrayInputStream(jpeg) }, image.imageInfo.rotationDegrees,
+        crop = image.cropRect, bufferWidth = image.width, bufferHeight = image.height,
+    )
 }
 
 private class CameraAnalyzer(
     private val bitmap: Bitmap,
     private val selected: UnitPoint,
     private val generation: AtomicInteger,
-    private val report: (FrameMatch, Long, Int) -> Unit,
+    private val report: (FrameMatch, FrameGeometry?, Long, Int) -> Unit,
     private val onError: (String) -> Unit,
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private var engine: Relocator? = null
@@ -313,15 +341,10 @@ private class CameraAnalyzer(
             lastAt = SystemClock.elapsedRealtime()
             val rotation = image.imageInfo.rotationDegrees
             val outcome = matchFrame(relocator, image, rotation)
-            val mapped = if (outcome is FrameMatch.Accepted) {
-                toPreviewPoint(outcome.point, rotation, image.width, image.height, image.cropRect)
-                    ?.let(FrameMatch::Accepted) ?: FrameMatch.Rejected(Rejection.OutsideView)
-            } else outcome
-            if (Log.isLoggable(LOG_TAG, Log.DEBUG)) {
-                val decision = (mapped as? FrameMatch.Rejected)?.reason?.name ?: "Accepted"
-                Log.d(LOG_TAG, decision + "," + (SystemClock.elapsedRealtime() - observedAt))
-            }
-            report(mapped, observedAt, frameGeneration)
+            val geometry = if (outcome is FrameMatch.Accepted) FrameGeometry(
+                rotation, Rect(image.cropRect), Matrix(image.imageInfo.sensorToBufferTransformMatrix),
+            ) else null
+            report(outcome, geometry, observedAt, frameGeneration)
         } catch (_: Exception) {
             fail("Live matching stopped. Go back and try again.")
         } catch (_: LinkageError) {
@@ -336,7 +359,7 @@ private class CameraAnalyzer(
             fail("OpenCV couldn’t start on this device.")
             return null
         }
-        val relocator = Relocator()
+        val relocator = Relocator(LIVE_MATCHER)
         engine = relocator
         if (!relocator.prepare(bitmap, selected)) {
             fail("Choose a point with more visible detail, away from the photo’s edge.")
@@ -354,21 +377,19 @@ private class CameraAnalyzer(
         engine?.close()
     }
 
-    private companion object {
-        const val LOG_TAG = "ThatOneVision"
-    }
 }
 
 private fun matchFrame(relocator: Relocator, image: ImageProxy, rotation: Int): FrameMatch {
     val luminance = image.planes.first()
     val buffer = luminance.buffer.duplicate()
     val start = buffer.position()
-    val width = image.width
-    val height = image.height
+    val crop = image.cropRect
+    val width = crop.width()
+    val height = crop.height()
     val bytes = ByteArray(width * height)
     require(luminance.pixelStride == 1)
     for (row in 0 until height) {
-        buffer.position(start + row * luminance.rowStride)
+        buffer.position(start + (crop.top + row) * luminance.rowStride + crop.left)
         buffer.get(bytes, row * width, width)
     }
     val raw = Mat(height, width, CvType.CV_8UC1)

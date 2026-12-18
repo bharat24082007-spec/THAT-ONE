@@ -2,6 +2,7 @@ package com.thatone.vision
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,6 +53,7 @@ class RelocatorBenchmark {
     }
 
     @Test fun syntheticEvaluation() {
+        val method = FeatureMethod.valueOf(InstrumentationRegistry.getArguments().getString("syntheticMethod", "ORB"))
         Log.i(
             TAG,
             "version,scenario,seed,index,visible,match,rejection,error_px,state,marker,marker_error_px," +
@@ -60,7 +62,7 @@ class RelocatorBenchmark {
         for (seed in listOf(13, 29, 61)) {
             val ref = scene(seed)
             try {
-                Relocator().use { relocator ->
+                Relocator(method).use { relocator ->
                     assertTrue(relocator.prepare(ref, selected))
                     repeat(6) { relocator.match(ref) }
                     for (scenario in Scenario.entries) {

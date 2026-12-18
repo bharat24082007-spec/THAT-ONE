@@ -15,7 +15,9 @@ import org.opencv.core.Point
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.features2d.BFMatcher
+import org.opencv.features2d.AKAZE
 import org.opencv.features2d.ORB
+import org.opencv.features2d.SIFT
 import org.opencv.imgproc.Imgproc
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -23,10 +25,27 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+enum class FeatureMethod(internal val norm: Int, internal val ratio: Float, internal val maxDistance: Float) {
+    ORB(Core.NORM_HAMMING, 0.78f, 66f),
+    ORB_CONTRAST(Core.NORM_HAMMING, 0.78f, 66f),
+    ORB_CONTEXT(Core.NORM_HAMMING, 0.78f, 66f),
+    AKAZE(Core.NORM_HAMMING, 0.78f, Float.POSITIVE_INFINITY),
+    SIFT(Core.NORM_L2, 0.78f, Float.POSITIVE_INFINITY),
+}
+
+val LIVE_MATCHER = FeatureMethod.ORB_CONTEXT
+
 /** Owned by a single analysis thread. All public matching coordinates refer to upright images. */
-class Relocator : AutoCloseable {
-    private val detector = ORB.create(1400)
-    private val matcher = BFMatcher.create(Core.NORM_HAMMING, false)
+class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoCloseable {
+    private val detector = when (method) {
+        FeatureMethod.ORB, FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT -> ORB.create(1400)
+        FeatureMethod.AKAZE -> AKAZE.create().apply { maxPoints = 1400 }
+        FeatureMethod.SIFT -> SIFT.create(1400)
+    }
+    private val matcher = BFMatcher.create(method.norm, false)
+    private val contrast = if (method in setOf(FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT)) {
+        Imgproc.createCLAHE(2.5, Size(8.0, 8.0))
+    } else null
     private var reference: Reference? = null
 
     fun prepare(bitmap: Bitmap, selection: UnitPoint): Boolean {
@@ -46,19 +65,22 @@ class Relocator : AutoCloseable {
         require(selection.inBounds())
         reference?.features?.close()
         reference = null
-        val image = boundedGray(gray)
+        val image = workingImage(gray)
         val mask = Mat.zeros(image.size(), CvType.CV_8UC1)
         try {
             val center = Point(selection.x * image.cols(), selection.y * image.rows())
             val shortEdge = min(image.cols(), image.rows())
             val patch = SamplePatch.create(image, center, shortEdge * 0.06) ?: return false
+            val context = if (method == FeatureMethod.ORB_CONTEXT) {
+                SamplePatch.context(image, center, shortEdge * 0.21) ?: return false
+            } else null
             Imgproc.circle(mask, center, (shortEdge * 0.28).roundToInt(), Scalar(255.0), -1)
             val features = features(image, mask)
             if (features.points.size < MIN_INLIERS) {
                 features.close()
                 return false
             }
-            reference = Reference(features, center, shortEdge * 0.21, patch)
+            reference = Reference(features, center, shortEdge * 0.21, patch, context)
             return true
         } finally {
             mask.release()
@@ -68,7 +90,7 @@ class Relocator : AutoCloseable {
 
     fun match(gray: Mat): FrameMatch {
         val ref = reference ?: return FrameMatch.Rejected(Rejection.Features)
-        val frame = boundedGray(gray)
+        val frame = workingImage(gray)
         val mask = Mat()
         try {
             return features(frame, mask).use { live ->
@@ -119,7 +141,11 @@ class Relocator : AutoCloseable {
                 if (local.size < 7 || !hasSupportAround(ref.center, local)) {
                     return FrameMatch.Rejected(Rejection.LocalSupport)
                 }
-                if (!ref.patch.agreesWith(frame, warp)) return FrameMatch.Rejected(Rejection.Appearance)
+                val sampler = GraySampler(frame)
+                if (!ref.patch.agreesWith(sampler, warp, stricter = ref.context != null)) {
+                    return FrameMatch.Rejected(Rejection.Appearance)
+                }
+                if (ref.context?.agreesWith(sampler, warp) == false) return FrameMatch.Rejected(Rejection.Context)
                 return FrameMatch.Accepted(point)
             } finally {
                 matrix.release()
@@ -152,8 +178,8 @@ class Relocator : AutoCloseable {
             return buildMap {
                 for (result in results) {
                     val neighbors = result.toArray()
-                    if (neighbors.size == 2 && neighbors[0].distance <= 66f &&
-                        neighbors[0].distance < 0.78f * neighbors[1].distance
+                    if (neighbors.size == 2 && neighbors[0].distance <= method.maxDistance &&
+                        neighbors[0].distance < method.ratio * neighbors[1].distance
                     ) {
                         put(neighbors[0].queryIdx, neighbors[0].trainIdx)
                     }
@@ -169,6 +195,23 @@ class Relocator : AutoCloseable {
         reference = null
         detector.clear()
         matcher.clear()
+        contrast?.collectGarbage()
+        contrast?.clear()
+    }
+
+    private fun workingImage(gray: Mat): Mat {
+        val bounded = boundedGray(gray)
+        val equalizer = contrast ?: return bounded
+        val normalized = Mat()
+        try {
+            equalizer.apply(bounded, normalized)
+            return normalized
+        } catch (error: Exception) {
+            normalized.release()
+            throw error
+        } finally {
+            bounded.release()
+        }
     }
 
     private data class Features(val points: List<Point>, val descriptors: Mat) : AutoCloseable {
@@ -180,6 +223,7 @@ class Relocator : AutoCloseable {
         val center: Point,
         val supportRadius: Double,
         val patch: SamplePatch,
+        val context: SamplePatch.Context?,
     )
 
     private companion object {
@@ -255,13 +299,18 @@ internal class SamplePatch private constructor(
             }
     }
 
-    fun agreesWith(gray: Mat, warp: Homography): Boolean {
-        val sampler = GraySampler(gray)
+    fun agreesWith(sampler: GraySampler, warp: Homography, stricter: Boolean): Boolean {
         val correlations = tiles.map { tile -> tile?.correlation(sampler, warp) ?: 0.0 }
-        return correlations.first() >= 0.65 && correlations.drop(1).count { it >= 0.55 } >= 2
+        return correlations.first() >= (if (stricter) 0.78 else 0.65) &&
+            correlations.drop(1).count { it >= 0.55 } >= 2
     }
 
-    private class Tile(private val points: List<Point>, private val reference: DoubleArray) {
+    internal class Context(private val tiles: List<Tile>) {
+        fun agreesWith(sampler: GraySampler, warp: Homography): Boolean =
+            tiles.count { it.correlation(sampler, warp) >= 0.62 } >= 2
+    }
+
+    internal class Tile(private val points: List<Point>, private val reference: DoubleArray) {
         fun correlation(sampler: GraySampler, warp: Homography): Double {
             val candidate = DoubleArray(points.size) { index ->
                 sampler.sample(warp.project(points[index])) ?: return 0.0
@@ -283,26 +332,36 @@ internal class SamplePatch private constructor(
             val sampler = GraySampler(gray)
             val offsets = listOf(0.0 to 0.0, -0.55 to -0.55, 0.55 to -0.55, 0.55 to 0.55, -0.55 to 0.55)
             val tiles = offsets.map { (dx, dy) ->
-                val points = List(81) { i ->
-                    Point(
-                        center.x + radius * (dx + 0.1 * (i % 9 - 4)),
-                        center.y + radius * (dy + 0.1 * (i / 9 - 4)),
-                    )
-                }
-                val values = points.map { sampler.sample(it) ?: return null }
-                val mean = values.average()
-                val variance = values.sumOf { (it - mean) * (it - mean) }
-                if (variance < values.size * MIN_STDDEV * MIN_STDDEV) null
-                else Tile(points, DoubleArray(values.size) { (values[it] - mean) / sqrt(variance) })
+                tile(sampler, Point(center.x + dx * radius, center.y + dy * radius), radius)
             }
             return if (tiles.first() != null && tiles.drop(1).count { it != null } >= 2) {
                 SamplePatch(center, radius, tiles)
             } else null
         }
+
+        fun context(gray: Mat, center: Point, radius: Double): Context? {
+            val sampler = GraySampler(gray)
+            val tiles = List(8) { i ->
+                val angle = i * Math.PI / 4
+                Point(center.x + radius * kotlin.math.cos(angle), center.y + radius * kotlin.math.sin(angle))
+            }.mapNotNull { tile(sampler, it, radius * 0.45) }
+            return if (tiles.size >= 2) Context(tiles) else null
+        }
+
+        private fun tile(sampler: GraySampler, center: Point, radius: Double): Tile? {
+            val points = List(81) { i ->
+                Point(center.x + radius * 0.1 * (i % 9 - 4), center.y + radius * 0.1 * (i / 9 - 4))
+            }
+            val values = points.map { sampler.sample(it) ?: return null }
+            val mean = values.average()
+            val variance = values.sumOf { (it - mean) * (it - mean) }
+            if (variance < values.size * MIN_STDDEV * MIN_STDDEV) return null
+            return Tile(points, DoubleArray(values.size) { (values[it] - mean) / sqrt(variance) })
+        }
     }
 }
 
-private class GraySampler(gray: Mat) {
+internal class GraySampler(gray: Mat) {
     private val width = gray.cols()
     private val height = gray.rows()
     private val bytes = ByteArray(width * height).also { gray.get(0, 0, it) }
