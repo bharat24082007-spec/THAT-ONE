@@ -34,10 +34,18 @@ data class Workspace(
     val error: String? = null,
     val referenceId: UUID? = null,
     val restoreFailed: Boolean = false,
+    val shareLink: String? = null,
+    val shareStatus: String? = null,
+    val shareOpen: Boolean = false,
+    val sharePendingDeletion: Boolean = false,
+    val pointReceived: Boolean = false,
 )
 
 class ReferenceModel(application: Application) : AndroidViewModel(application) {
     private val store = ReferenceStore(application)
+    private val shareStore = ShareStore(application)
+    private val exchange = PointExchange()
+    private var share: ShareSession? = null
     private val state = MutableStateFlow(Workspace(loading = true))
     private var restoring = true
     private var pendingImport: Uri? = null
@@ -47,12 +55,15 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
     init {
         state.update { it.copy(restoreFailed = true) }
         runOperation("Couldn’t restore the saved photo. Delete it to start over.") {
-            val restored = try {
-                withContext(Dispatchers.IO) { store.read() }
+            val (restored, savedShare) = try {
+                withContext(Dispatchers.IO) { store.read() to shareStore.read() }
             } finally {
                 restoring = false
             }
+            share = savedShare
+            if (share?.referenceId != restored?.id) share = share?.copy(revoking = true, link = null)
             state.value = restored?.toWorkspace() ?: Workspace()
+            showShare()
             val uri = pendingImport
             val destination = pendingCamera
             pendingImport = null
@@ -70,7 +81,9 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         }
         val current = state.value
         if (current.loading || current.restoreFailed) return
-        if (page == Page.Locate && (current.page != Page.Select || current.selection == null || current.error != null)) return
+        if (page == Page.Locate && (current.page != Page.Select || current.selection == null ||
+                current.error != null || share?.let { it.referenceId == current.referenceId && it.operation == null } == true)
+        ) return
         if (page == Page.Capture && current.page != Page.Home) return
         state.update { it.copy(page = page, error = null) }
     }
@@ -86,16 +99,14 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
 
     fun select(point: UnitPoint) {
         val current = state.value
-        if (current.page != Page.Select || current.loading || !point.inBounds()) return
+        if (current.page != Page.Select || current.loading || current.shareOpen || !point.inBounds()) return
         val reference = SavedReference(checkNotNull(current.referenceId), checkNotNull(current.reference), point)
         runOperation("Couldn’t save the point. Tap to try again.") {
-            val issue = withContext(Dispatchers.Default) {
-                check(OpenCVLoader.initLocal())
-                assessReference(reference.bitmap, point)
-            }
+            val issue = quality(reference.bitmap, point)
             if (issue == null) {
                 withContext(Dispatchers.IO) { store.write(reference) }
                 state.value = reference.toWorkspace()
+                showShare()
             } else {
                 state.update { it.copy(loading = false, error = issue.message()) }
             }
@@ -132,15 +143,158 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
     fun deleteReference() {
         if (state.value.loading) return
         runOperation("Couldn’t delete the saved photo. Try again.") {
-            withContext(Dispatchers.IO) { store.delete() }
+            val pending = share?.copy(revoking = true, link = null)
+            withContext(Dispatchers.IO) {
+                if (pending != null) shareStore.write(pending)
+                store.delete()
+            }
+            share = pending
             state.value = Workspace()
+            showShare()
         }
+    }
+
+    fun shareReference(setupKey: String) {
+        val current = state.value
+        val bitmap = current.reference ?: return
+        val referenceId = current.referenceId ?: return
+        val previous = share
+        if (current.loading || previous?.revoking == true || previous?.link != null) return
+        if (previous != null && System.currentTimeMillis() >= previous.expiresAt) {
+            revokeShare()
+            return
+        }
+        val existing = previous?.takeIf { it.referenceId == referenceId && setupKey.isBlank() }
+        if (existing == null && !setupKey.trim().matches(Regex("[A-Za-z0-9_-]{24}"))) {
+            state.update { it.copy(error = "Enter the private setup key shown by the development service.") }
+            return
+        }
+        if (previous != null && existing == null) return
+        val pending = existing ?: ShareSession.create(referenceId, setupKey.trim())
+        runOperation("Couldn’t reach the private service. Retry or revoke this link.") {
+            withContext(Dispatchers.IO) { shareStore.write(pending) }
+            share = pending
+            showShare()
+            try {
+                val published = withContext(Dispatchers.IO) {
+                    exchange.publish(pending, bitmap).also(shareStore::write)
+                }
+                share = published
+                state.update { it.copy(loading = false) }
+                showShare()
+            } catch (error: ExchangeFailure) {
+                if (error.status !in setOf(400, 403, 410, 413, 415)) throw error
+                withContext(Dispatchers.IO) { shareStore.write(null) }
+                share = null
+                state.update { it.copy(loading = false, error = if (error.status == 403) "That setup key was rejected."
+                    else "The private service couldn’t share this photo. Start a new link.") }
+                showShare()
+            }
+        }
+    }
+
+    fun revokeShare() {
+        if (state.value.loading) return
+        val pending = share?.copy(revoking = true, link = null) ?: return
+        runOperation("Couldn’t mark the link for revocation. Try again.") {
+            withContext(Dispatchers.IO) { shareStore.write(pending) }
+            share = pending
+            state.update { it.copy(loading = false) }
+            showShare()
+        }
+    }
+
+    suspend fun refreshShare() {
+        val session = share ?: return
+        val current = state.value
+        if (current.loading) return
+        if (session.revoking) {
+            try {
+                withContext(Dispatchers.IO) { exchange.revoke(session) }
+                if (share == session && !state.value.loading) forgetShare("Link revoked.")
+            } catch (_: IOException) {
+                // Keep the sender capability on disk so revocation is retryable after reconnecting.
+            }
+            return
+        }
+        if (session.link == null && System.currentTimeMillis() >= session.expiresAt) {
+            revokeShare()
+            return
+        }
+        if (session.link == null || session.operation != null || current.page != Page.Select ||
+            current.referenceId != session.referenceId || current.reference == null) return
+        val response = try {
+            withContext(Dispatchers.IO) { exchange.point(session, current.reference) }
+        } catch (error: ExchangeFailure) {
+            if (share == session && !state.value.loading && (error.status == 410 || error.status == 404)) {
+                forgetShare(if (error.reason == "expired") "Link expired." else "Link unavailable.")
+            }
+            return
+        } catch (_: IOException) {
+            if (share == session && !state.value.loading) state.update { it.copy(shareStatus = "Waiting for the private service…") }
+            return
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            if (share == session) state.update { it.copy(shareStatus = "Point didn’t match this photo.") }
+            return
+        }
+        if (share != session || state.value.loading || state.value.referenceId != session.referenceId ||
+            state.value.page != Page.Select) return
+        if (response == null) {
+            showShare()
+            return
+        }
+        val (operation, point) = response
+        runOperation("Couldn’t apply the received point. Checking again…") {
+            val issue = quality(current.reference, point)
+            val completed = session.copy(operation = operation)
+            withContext(Dispatchers.IO) {
+                store.write(SavedReference(session.referenceId, current.reference, point.takeIf { issue == null }))
+                shareStore.write(completed)
+            }
+            share = completed
+            state.update { it.copy(selection = point.takeIf { issue == null }, loading = false, error = issue?.message()) }
+            showShare()
+        }
+    }
+
+    private fun forgetShare(message: String) = runOperation("Couldn’t update the saved link. Retrying…") {
+        withContext(Dispatchers.IO) { shareStore.write(null) }
+        share = null
+        showShare()
+        state.update { it.copy(loading = false, shareStatus = message) }
+    }
+
+    private fun showShare() {
+        val session = share
+        state.update {
+            it.copy(
+                shareLink = session?.link,
+                shareOpen = session != null && !session.revoking,
+                sharePendingDeletion = session?.revoking == true,
+                pointReceived = session?.operation != null && it.selection != null,
+                shareStatus = when {
+                    session == null -> null
+                    session.revoking -> "Link revocation pending."
+                    session.operation != null -> if (it.selection == null) "Choose a different point with a new link." else "Point received."
+                    session.link == null -> "Link setup interrupted."
+                    else -> "Waiting for a point…"
+                },
+            )
+        }
+    }
+
+    private suspend fun quality(bitmap: Bitmap, point: UnitPoint) = withContext(Dispatchers.Default) {
+        check(OpenCVLoader.initLocal())
+        assessReference(bitmap, point)
     }
 
     private suspend fun save(bitmap: Bitmap) {
         val reference = SavedReference(UUID.randomUUID(), bitmap)
         withContext(Dispatchers.IO) { store.write(reference) }
         state.value = reference.toWorkspace()
+        showShare()
     }
 
     private fun SavedReference.toWorkspace() = Workspace(Page.Select, bitmap, selection, referenceId = id)
@@ -203,10 +357,19 @@ internal fun decodeReference(
         (crop.right * bitmap.width + bufferWidth - 1) / bufferWidth,
         (crop.bottom * bitmap.height + bufferHeight - 1) / bufferHeight,
     )
-    val matrix = Matrix()
-    if (flipHorizontally) matrix.setScale(-1f, 1f)
-    matrix.postRotate(rotation.toFloat())
-    return Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height(), matrix, true).also {
-        if (it !== bitmap) bitmap.recycle()
+    return orientReference(bitmap, region, rotation, flipHorizontally)
+}
+
+internal fun orientReference(bitmap: Bitmap, crop: Rect, rotation: Int, flip: Boolean = false): Bitmap {
+    val matrix = Matrix().apply {
+        if (flip) setScale(-1f, 1f)
+        postRotate(rotation.toFloat())
+    }
+    return try {
+        Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width(), crop.height(), matrix, true)
+            .also { if (it !== bitmap) bitmap.recycle() }
+    } catch (error: Exception) {
+        bitmap.recycle()
+        throw error
     }
 }

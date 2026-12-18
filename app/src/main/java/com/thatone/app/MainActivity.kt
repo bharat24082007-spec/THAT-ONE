@@ -1,7 +1,10 @@
 package com.thatone.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -39,14 +42,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,13 +72,17 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.thatone.vision.TrackingState
 import com.thatone.vision.UnitPoint
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val model: ReferenceModel by viewModels()
@@ -96,10 +106,43 @@ class MainActivity : ComponentActivity() {
         var pendingCamera by rememberSaveable { mutableStateOf<Page?>(null) }
         var permissionDenied by rememberSaveable { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
+        var confirmShare by remember { mutableStateOf(false) }
+        var linkCopied by remember(workspace.shareLink) { mutableStateOf(false) }
+        val sharingEnabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (sharingEnabled && (workspace.shareOpen || workspace.sharePendingDeletion)) {
+            LaunchedEffect(model) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        model.refreshShare()
+                        delay(1600)
+                    }
+                }
+            }
+        }
+        if (confirmShare) {
+            var setupKey by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { confirmShare = false },
+                title = { Text("Share this photo?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Anyone with the link on the private test setup can view this photo and send one point. " +
+                            "The link expires in 10 minutes. You can revoke it at any time.")
+                        OutlinedTextField(setupKey, { setupKey = it }, singleLine = true,
+                            label = { Text("Private setup key") }, visualTransformation = PasswordVisualTransformation())
+                    }
+                },
+                confirmButton = { TextButton(onClick = {
+                    confirmShare = false
+                    model.shareReference(setupKey)
+                }, enabled = setupKey.isNotBlank()) { Text("Share photo") } },
+                dismissButton = { TextButton(onClick = { confirmShare = false }) { Text("Cancel") } },
+            )
+        }
         if (confirmDelete) AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete saved photo?") },
-            text = { Text("This clears the photo and selected point from THAT ONE.") },
+            text = { Text("This clears the photo and point and revokes any private link when the service is reachable.") },
             confirmButton = { TextButton(onClick = {
                 confirmDelete = false
                 model.deleteReference()
@@ -153,6 +196,9 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Open settings") }
                 }
 
+                if (workspace.page == Page.Home && workspace.shareStatus != null) {
+                    Text(checkNotNull(workspace.shareStatus), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 key(workspace.page) {
                     when (workspace.page) {
                         Page.Home -> Home(
@@ -183,19 +229,48 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         Page.Select -> {
-                            Text("Select a point", style = MaterialTheme.typography.headlineMedium)
+                            Text("Reference photo", style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                "Tap a distinctive detail in the photo.",
+                                if (workspace.shareOpen) "Your recipient can choose the point."
+                                else "Share the photo or tap a detail yourself.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                             )
                             ReferencePhoto(checkNotNull(workspace.reference), workspace.selection, model::select, Modifier.weight(1f))
+                            workspace.shareStatus?.let { Text(it, Modifier.padding(top = 8.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             if (workspace.error != null) CameraNotice(checkNotNull(workspace.error))
+                            if (sharingEnabled) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val link = workspace.shareLink
+                                            if (link != null) {
+                                                val clip = ClipData.newPlainText("THAT ONE link", link)
+                                                clip.description.extras = android.os.PersistableBundle().apply {
+                                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                                }
+                                                getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                                                linkCopied = true
+                                            } else if (workspace.shareOpen) model.shareReference("")
+                                            else confirmShare = true
+                                        },
+                                        enabled = !workspace.loading && !workspace.sharePendingDeletion,
+                                        modifier = Modifier.weight(1f),
+                                    ) { Text(if (workspace.shareLink != null) {
+                                        if (linkCopied) "Link copied" else "Copy link"
+                                    } else if (workspace.shareOpen) "Retry link" else "Share") }
+                                    if (workspace.shareOpen) {
+                                        TextButton(onClick = model::revokeShare, enabled = !workspace.loading) { Text("Revoke link") }
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = { openCamera(Page.Locate) },
-                                enabled = workspace.selection != null && !workspace.loading && workspace.error == null,
+                                enabled = workspace.selection != null && !workspace.loading && workspace.error == null &&
+                                    (!workspace.shareOpen || workspace.pointReceived),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).heightIn(min = 50.dp),
-                            ) { Text("Locate with camera") }
+                            ) { Text("Open camera") }
                         }
                     }
                 }
@@ -260,7 +335,7 @@ private fun Home(loading: Boolean, restoreFailed: Boolean, error: String?, captu
         Spacer(Modifier.height(2.dp))
         if (error != null) Text(error, color = colors.error)
         Button(capture, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
-            Text("Capture reference")
+            Text("Capture")
         }
         OutlinedButton(importPhoto, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
             Text(if (loading) "Opening photo…" else "Import photo")

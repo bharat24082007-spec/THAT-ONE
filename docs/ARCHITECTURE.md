@@ -4,11 +4,12 @@
 | --- | --- |
 | `:app` | Compose screens, Android photo picker, permission prompts, CameraX session, preview mapping, and UI state. |
 | `:vision` | OpenCV reference preparation, frame matching, geometric and appearance checks, and the temporal gate. |
+| `exchange/` | Private in-memory HTTP exchange and the recipient's browser page. |
 
 ```mermaid
 flowchart LR
     P[Photo picker] --> R[Upright reference]
-    C[CameraX ImageCapture] --> R
+    C[CameraX analysis capture] --> R
     R --> S[Point selection]
     S --> O[Cached ORB reference, local patch and context]
     A[CameraX ImageAnalysis] --> G[Upright grayscale frame]
@@ -21,11 +22,13 @@ flowchart LR
 
 ## Reference and camera
 
-`ReferenceModel` owns screen state and serializes operations through the workspace's busy state. URI import applies EXIF orientation, including reflection. In-memory CameraX JPEGs use the buffer crop and reported clockwise rotation. A single atomic record in `noBackupFilesDir` contains a version, immutable UUID, optional normalized point and upright PNG with source metadata removed. A new process restores the selection screen. Deletion removes the app's copy and point. The app requests camera access and uses a URI grant from the system picker.
+`ReferenceModel` owns screen state and serializes operations through the workspace's busy state. URI import applies EXIF orientation, including reflection. Camera capture uses an analysis frame with the buffer crop and reported clockwise rotation. A single atomic record in `noBackupFilesDir` contains a version, immutable UUID, optional normalized point and upright PNG with source metadata removed. A new process restores the selection screen. Deletion removes the app's copy and point. The app requests camera access and uses a URI grant from the system picker.
 
-CameraX binds a rear-camera Preview plus ImageCapture or ImageAnalysis to the screen’s lifecycle owner. The use cases share the PreviewView viewport. The analyzer takes the luma plane, handles row padding and sensor rotation, and closes every ImageProxy in a finally block. One executor serializes OpenCV work. Keep-only-latest backpressure and a 75 ms minimum analysis interval keep expensive work off the UI thread. Disposal unbinds the screen’s use cases and releases the cached native matrices on the analysis executor. The camera screen invalidates results across lifecycle stops.
+CameraX binds a rear-camera Preview and ImageAnalysis to the screen’s lifecycle owner. The use cases share the PreviewView viewport. Capture and relocation request the same RGBA stream size and use the same upright crop. Analysis reads the cropped rows with their buffer stride into a reusable worker buffer, converts them to grayscale and closes the ImageProxy. Keep-only-latest backpressure and a 75 ms minimum analysis interval keep expensive work off the UI thread. Disposal unbinds the screen's use cases and releases cached matcher data on the analysis executor. The camera screen invalidates results across lifecycle stops.
 
-The upright viewport crop defines the analyzer's normalized coordinate system. Analysis reads the cropped luma rows before rotating and matching. Overlay mapping reverses analysis rotation, offsets into the full buffer, inverts CameraX's sensor-to-buffer matrix and maps through the preview's current sensor-to-view transform on the main thread. When the preview transform is unavailable or the result lies outside the view, the gate receives a rejection. Resizing or changing display rotation rebinds the camera and drops pending results for the prior geometry.
+The upright viewport crop defines the analyzer's normalized coordinate system. Overlay mapping reverses analysis rotation, offsets into the full buffer, inverts CameraX's sensor-to-buffer matrix and maps through the preview's current sensor-to-view transform on the main thread. When the preview transform is unavailable or the result lies outside the view, the gate receives a rejection. Resizing or changing display rotation rebinds the camera and drops pending results for the prior geometry.
+
+In the debug app, sharing writes a separate private record so the sender can retry an interrupted upload or revocation after restarting. A confirmed browser point passes reference ID, dimensions and point-quality validation before the app enables the live workflow. The server clears its photo after submission, revocation or expiry. See the [private exchange setup](PRIVATE-EXCHANGE.md).
 
 ## Phase 2 match acceptance
 

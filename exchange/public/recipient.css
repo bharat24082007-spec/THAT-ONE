@@ -1,0 +1,33 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #121510;
+  color: #f5f7eb;
+  --accent: #def78a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+main { width: min(100% - 2rem, 54rem); margin: auto; padding: 1.5rem 0 2rem; }
+header { display: flex; align-items: center; gap: .66rem; letter-spacing: .23em; font-size: .9rem; font-weight: 700; }
+.brand-dot { width: 1.1rem; height: 1.1rem; border: 1px solid var(--accent); border-radius: 50%; display: grid; place-items: center; }
+.brand-dot::before { content: ""; width: .2rem; height: .2rem; border-radius: 50%; background: var(--accent); }
+section { margin-top: clamp(2rem, 6vh, 4rem); }
+h1 { margin: 0; font-size: clamp(2rem, 7vw, 3.8rem); line-height: 1.03; letter-spacing: -.045em; }
+p { color: #bdc7af; margin: .75rem 0 1.15rem; line-height: 1.5; }
+#photo-area { display: grid; place-items: center; min-height: min(42vh, 22rem); border-radius: 1.25rem; padding: .65rem;
+  background: #20271a; overflow: hidden; }
+#image-wrap { position: relative; max-width: 100%; line-height: 0; }
+img { display: block; max-width: 100%; width: auto; height: auto; max-height: min(58vh, 40rem); user-select: none; }
+#pick { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; touch-action: manipulation; cursor: crosshair; }
+#marker { position: absolute; inset: 0 auto auto 0; width: 2.4rem; height: 2.4rem; border-radius: 50%;
+  transform: translate(-50%, -50%); border: 2px solid var(--accent); box-shadow: 0 0 0 3px #111b;
+  pointer-events: none; display: grid; place-items: center; }
+#marker::after { content: ""; width: .28rem; height: .28rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #111b; }
+button { font: inherit; }
+#confirm, #retry { width: 100%; min-height: 3.15rem; margin-top: 1rem; border: 0; border-radius: 999px;
+  font-weight: 700; color: #222b09; background: var(--accent); cursor: pointer; }
+button:disabled { opacity: .46; cursor: default !important; }
+button:focus-visible { outline: 3px solid #fafdf0; outline-offset: 3px; }
+@media (max-height: 460px) { section { margin-top: 1.3rem; } }

@@ -33,9 +33,11 @@ enum class FeatureMethod(internal val norm: Int, internal val ratio: Float, inte
     SIFT(Core.NORM_L2, 0.78f, Float.POSITIVE_INFINITY),
     ORB_ANCHORED(Core.NORM_HAMMING, 0.78f, 66f),
     ORB_ANCHORED_ADAPTIVE(Core.NORM_HAMMING, 0.78f, 66f),
-    ORB_ANCHORED_FLOW(Core.NORM_HAMMING, 0.78f, 66f);
+    ORB_ANCHORED_FLOW(Core.NORM_HAMMING, 0.78f, 66f),
+    ORB_DISTRIBUTED(Core.NORM_HAMMING, 0.78f, 66f);
 
-    internal val sceneAnchored get() = this == ORB_ANCHORED || this == ORB_ANCHORED_ADAPTIVE || this == ORB_ANCHORED_FLOW
+    internal val sceneAnchored get() = this == ORB_ANCHORED || this == ORB_ANCHORED_ADAPTIVE ||
+        this == ORB_ANCHORED_FLOW || this == ORB_DISTRIBUTED
 }
 
 val LIVE_MATCHER = FeatureMethod.ORB_ANCHORED_ADAPTIVE
@@ -45,6 +47,7 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
     private val detector = when (method) {
         FeatureMethod.ORB, FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT,
         FeatureMethod.ORB_ANCHORED, FeatureMethod.ORB_ANCHORED_ADAPTIVE, FeatureMethod.ORB_ANCHORED_FLOW -> ORB.create(1400)
+        FeatureMethod.ORB_DISTRIBUTED -> ORB.create(2800)
         FeatureMethod.AKAZE -> AKAZE.create().apply { maxPoints = 1400 }
         FeatureMethod.SIFT -> SIFT.create(1400)
     }
@@ -181,7 +184,21 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
         val points = MatOfKeyPoint()
         val descriptors = Mat()
         try {
-            detector.detectAndCompute(image, mask, points, descriptors)
+            if (method == FeatureMethod.ORB_DISTRIBUTED) {
+                detector.detect(image, points, mask)
+                // Dense repeated texture must not consume the keypoint budget for the rest of the scene.
+                val gridSize = 5
+                val cellCount = IntArray(gridSize * gridSize)
+                val spaced = points.toList().sortedByDescending { it.response }.filter {
+                    val x = (it.pt.x * gridSize / image.cols()).toInt().coerceIn(0, gridSize - 1)
+                    val y = (it.pt.y * gridSize / image.rows()).toInt().coerceIn(0, gridSize - 1)
+                    cellCount[y * gridSize + x]++ < 75
+                }
+                points.fromList(spaced)
+                detector.compute(image, points, descriptors)
+            } else {
+                detector.detectAndCompute(image, mask, points, descriptors)
+            }
             return Features(points.toArray().map { it.pt }, descriptors)
         } catch (error: Exception) {
             descriptors.release()

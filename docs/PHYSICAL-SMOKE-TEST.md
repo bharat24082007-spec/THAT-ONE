@@ -1,6 +1,6 @@
 # Ten-minute rear-camera smoke test
 
-Use one authorized Android phone, the [experimental APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/tag/v0.2.0-dev), a shelf, books, two similar boxes or bottles, tape, and a lamp. Keep footage and detailed device logs local. The [reliability protocol](PHYSICAL-TEST.md) uses independently assembled scenes and takes longer.
+Use one authorized Android phone, the [experimental APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/tag/v0.3.0-dev), a shelf, books, two similar boxes or bottles, tape, and a lamp. Keep footage and detailed device logs local. The [reliability protocol](PHYSICAL-TEST.md) uses independently assembled scenes and takes longer.
 
 Make two visually identical cartons by attaching copies of the same textured printed label. Make a third with a visible change to one line or corner. Place two objects on different shelf levels and put books or a bottle near the selected carton. Label the backs so the operator can record physical identity without leaking the answer into the camera view.
 

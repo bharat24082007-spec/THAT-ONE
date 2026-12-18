@@ -1,6 +1,6 @@
 # Rear-camera verification
 
-Status for `0.2.0-dev` is pending. Begin with the [ten-minute smoke test](PHYSICAL-SMOKE-TEST.md). Use authorized phones and purpose-built scenes. Keep raw footage on the device or an approved local machine. Record model, SoC, Android version, page size, app commit, APK SHA-256, room lighting and test order. Avoid serial numbers, people, addresses and private labels in any shared evidence.
+Status for `0.3.0-dev` is pending. Begin with the [ten-minute smoke test](PHYSICAL-SMOKE-TEST.md). Use authorized phones and purpose-built scenes. Keep raw footage on the device or an approved local machine. Record model, SoC, Android version, page size, app commit, APK SHA-256, room lighting and test order. Avoid serial numbers, people, addresses and private labels in any shared evidence.
 
 1. Verify the APK checksum and sideload it. Use a current ARM64 midrange phone, a lower-end supported phone, and a recent flagship, with at least one 16 KiB runtime. Check guest page size with `adb shell getconf PAGE_SIZE`.
 2. Arrange a shelf with books, printed labels, boxes and bottles at two depths. Select a printed corner that can be independently annotated. Include a duplicate label and a similar label with small but visible edits. Set aside complete scenes and at least one phone for held-out runs. Record reference IDs separately from clip IDs and use a different ID for every independently captured reference.

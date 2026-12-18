@@ -154,4 +154,26 @@ class WorkspaceTest {
             directory.delete()
         }
     }
+
+    @Test fun pendingRevocationSurvivesTheSenderProcess() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(base.cacheDir, UUID.randomUUID().toString()).apply { check(mkdir()) }
+        val context = object : ContextWrapper(base) {
+            override fun getNoBackupFilesDir(): File = directory
+        }
+        val store = ShareStore(context)
+        val original = ShareSession.create(UUID.randomUUID(), "fixture-setup-key")
+        try {
+            store.write(original)
+            assertEquals(original, ShareStore(context).read())
+            val revoked = original.copy(revoking = true, link = null)
+            store.write(revoked)
+            assertEquals(revoked, ShareStore(context).read())
+            store.write(null)
+            assertNull(ShareStore(context).read())
+        } finally {
+            store.write(null)
+            directory.delete()
+        }
+    }
 }

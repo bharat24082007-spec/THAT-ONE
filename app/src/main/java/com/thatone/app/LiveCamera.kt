@@ -8,17 +8,18 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.util.Size
 import android.view.Surface
 import android.view.View
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -59,7 +60,7 @@ import com.thatone.vision.Relocator
 import com.thatone.vision.TrackingDisplay
 import com.thatone.vision.TrackingGate
 import com.thatone.vision.UnitPoint
-import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -114,6 +115,7 @@ internal fun LiveCamera(
         val main = ContextCompat.getMainExecutor(context)
         val worker = Executors.newSingleThreadExecutor()
         val future = ProcessCameraProvider.getInstance(context)
+        val captureRequest = AtomicReference<Int?>(null)
         val analysis = if (tracking) CameraAnalyzer(
             checkNotNull(reference),
             checkNotNull(selected),
@@ -175,19 +177,43 @@ internal fun LiveCamera(
                     val rotation = geometry.rotation
                     val preview = Preview.Builder().setTargetRotation(rotation).build()
                     preview.surfaceProvider = view.surfaceProvider
-                    val secondary = if (analysis != null) {
-                        ImageAnalysis.Builder()
-                            .setTargetRotation(rotation)
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build().also {
-                                boundAnalysis = it
-                                it.setAnalyzer(worker, analysis)
+                    // Capture and relocation use the same stream size, sensor crop and rotation.
+                    val secondary = ImageAnalysis.Builder()
+                        .setTargetRotation(rotation)
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
+                            ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                        ).build())
+                        .build()
+                    boundAnalysis = secondary
+                    if (analysis != null) secondary.setAnalyzer(worker, analysis)
+                    else {
+                        fun capture() {
+                            takePhoto = null
+                            captureRequest.set(generation.get())
+                        }
+                        secondary.setAnalyzer(worker) { image ->
+                            val requested = captureRequest.getAndSet(null)
+                            if (requested == null || !active.get()) {
+                                image.close()
+                            } else {
+                                val outcome = runCatching { image.use(::decodeCapture) }
+                                main.execute {
+                                    if (!active.get()) outcome.getOrNull()?.recycle()
+                                    else {
+                                        takePhoto = ::capture
+                                        if (generation.get() != requested) {
+                                            outcome.getOrNull()?.recycle()
+                                            onCurrentError("Capture interrupted. Try taking it again.")
+                                        } else {
+                                            outcome.fold(onCurrentCapture) { onCurrentError("Couldn’t take the photo. Try again.") }
+                                        }
+                                    }
+                                }
                             }
-                    } else {
-                        ImageCapture.Builder()
-                            .setTargetRotation(rotation)
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                            .build()
+                        }
+                        takePhoto = ::capture
                     }
                     useCases = arrayOf(preview, secondary)
                     val group = UseCaseGroup.Builder().setViewPort(viewport)
@@ -196,44 +222,6 @@ internal fun LiveCamera(
                     val boundCamera = cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group)
                     camera = boundCamera
                     boundCamera.cameraInfo.cameraState.observe(owner, observer)
-                    if (secondary is ImageCapture) {
-                        fun capture() {
-                            takePhoto = null
-                            val captureGeneration = generation.get()
-                            secondary.takePicture(main, object : ImageCapture.OnImageCapturedCallback() {
-                                override fun onCaptureSuccess(image: ImageProxy) {
-                                    if (!active.get()) {
-                                        image.close()
-                                        return
-                                    }
-                                    worker.execute {
-                                        val outcome = runCatching { image.use(::decodeCapture) }
-                                        main.execute {
-                                            if (active.get()) takePhoto = ::capture
-                                            if (!active.get()) {
-                                                outcome.getOrNull()?.recycle()
-                                            } else if (captureGeneration != generation.get()) {
-                                                outcome.getOrNull()?.recycle()
-                                                onCurrentError("Capture interrupted. Try taking it again.")
-                                            } else {
-                                                outcome.fold(onCurrentCapture) {
-                                                    onCurrentError("Couldn’t read the capture. Try taking it again.")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                override fun onError(exception: ImageCaptureException) {
-                                    if (active.get()) {
-                                        takePhoto = ::capture
-                                        onCurrentError("Couldn’t capture a photo. Try again.")
-                                    }
-                                }
-                            })
-                        }
-                        takePhoto = ::capture
-                    }
                 } catch (_: Exception) {
                     if (active.get()) onCurrentError("Back camera unavailable. Go back to select or import a photo.")
                 }
@@ -312,13 +300,20 @@ private fun previewGeometry(view: PreviewView): PreviewGeometry? {
 }
 
 private fun decodeCapture(image: ImageProxy): Bitmap {
-    val buffer = image.planes.first().buffer.duplicate()
-    val jpeg = ByteArray(buffer.remaining())
-    buffer.get(jpeg)
-    return decodeReference(
-        { ByteArrayInputStream(jpeg) }, image.imageInfo.rotationDegrees,
-        crop = image.cropRect, bufferWidth = image.width, bufferHeight = image.height,
-    )
+    val bitmap = image.toBitmap()
+    if (bitmap.width != image.width || bitmap.height != image.height) {
+        bitmap.recycle()
+        error("Capture dimensions did not match the analysis buffer")
+    }
+    val upright = orientReference(bitmap, image.cropRect, image.imageInfo.rotationDegrees)
+    val longer = maxOf(upright.width, upright.height)
+    if (longer <= 1440) return upright
+    return try {
+        Bitmap.createScaledBitmap(upright, maxOf(1, upright.width * 1440 / longer),
+            maxOf(1, upright.height * 1440 / longer), true)
+    } finally {
+        upright.recycle()
+    }
 }
 
 private class CameraAnalyzer(
@@ -332,6 +327,7 @@ private class CameraAnalyzer(
     private var lastAt: Long? = null
     private var previousGeneration: Int? = null
     private var failed = false
+    private var pixels = ByteArray(0)
 
     override fun analyze(image: ImageProxy) {
         val observedAt = SystemClock.elapsedRealtime()
@@ -346,7 +342,9 @@ private class CameraAnalyzer(
             val startedAt = SystemClock.elapsedRealtime()
             lastAt = startedAt
             val rotation = image.imageInfo.rotationDegrees
-            val outcome = matchFrame(relocator, image, rotation)
+            val size = image.cropRect.width() * image.cropRect.height() * 4
+            if (pixels.size != size) pixels = ByteArray(size)
+            val outcome = matchFrame(relocator, image, rotation, pixels)
             val geometry = if (outcome is FrameMatch.Accepted) FrameGeometry(
                 rotation, Rect(image.cropRect), Matrix(image.imageInfo.sensorToBufferTransformMatrix),
             ) else null
@@ -385,23 +383,24 @@ private class CameraAnalyzer(
 
 }
 
-private fun matchFrame(relocator: Relocator, image: ImageProxy, rotation: Int): FrameMatch {
-    val luminance = image.planes.first()
-    val buffer = luminance.buffer.duplicate()
+private fun matchFrame(relocator: Relocator, image: ImageProxy, rotation: Int, bytes: ByteArray): FrameMatch {
+    val plane = image.planes.first()
+    val buffer = plane.buffer.duplicate()
     val start = buffer.position()
     val crop = image.cropRect
     val width = crop.width()
     val height = crop.height()
-    val bytes = ByteArray(width * height)
-    require(luminance.pixelStride == 1)
+    require(plane.pixelStride == 4)
     for (row in 0 until height) {
-        buffer.position(start + (crop.top + row) * luminance.rowStride + crop.left)
-        buffer.get(bytes, row * width, width)
+        buffer.position(start + (crop.top + row) * plane.rowStride + crop.left * 4)
+        buffer.get(bytes, row * width * 4, width * 4)
     }
+    val rgba = Mat(height, width, CvType.CV_8UC4)
     val raw = Mat(height, width, CvType.CV_8UC1)
     val rotated = Mat()
     try {
-        raw.put(0, 0, bytes)
+        rgba.put(0, 0, bytes)
+        org.opencv.imgproc.Imgproc.cvtColor(rgba, raw, org.opencv.imgproc.Imgproc.COLOR_RGBA2GRAY)
         val turn = when (rotation) {
             90 -> Core.ROTATE_90_CLOCKWISE
             180 -> Core.ROTATE_180
@@ -412,6 +411,7 @@ private fun matchFrame(relocator: Relocator, image: ImageProxy, rotation: Int): 
         return relocator.match(rotated)
     } finally {
         raw.release()
+        rgba.release()
         rotated.release()
     }
 }
