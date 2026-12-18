@@ -12,7 +12,7 @@ adb -s <device> reverse tcp:8347 tcp:8347
 2. Choose **Share**. Read the consent text, enter the setup key shown in the server terminal, and confirm **Share photo**. The setup key authorizes creation only and is distinct from both link capabilities.
 3. Use **Copy link**. Paste the link into a browser on the same test device. For desktop testing, transfer only the recipient link to the workstation clipboard using the authorized device tooling. For an emulator test operated by one person, that person can privately inspect the `link` field of the debug-only `no_backup/reference-share` record via `adb shell run-as com.thatone.app`. The same record contains the sender capability. Keep it off logs and shared screens.
 4. Tap the photo, adjust the point if needed, and choose **Confirm point**. Android checks for the result while the reference screen is open. An unsuitable point shows guidance on Android. Revoke its link and start another to receive a replacement point.
-5. Tap **Open camera**. The marker depends on fresh rear-camera analysis and the vision gate. Successful exchange establishes that the point reached the intended reference image.
+5. Tap **Find**. The marker depends on fresh rear-camera analysis and the vision gate. If the camera needs more evidence, **Compare photo** shows the saved photo and a close-up alongside the live preview. Successful exchange establishes that the point reached the intended reference image.
 6. Use **Revoke link** or **Delete photo** to remove access. If the service is unreachable Android keeps the revoke request pending and retries while the app is open. The server expires the link independently after 10 minutes. Shut the service down and use `adb -s <device> reverse --remove tcp:8347` after testing.
 
 ## Transport and lifecycle
@@ -36,3 +36,5 @@ npm audit
 ```
 
 The HTTP tests include capability separation, malformed payloads and images, uploads interrupted before the body completes, stale references, duplicate and concurrent operations, expiry, and revocation. Browser tests launch installed Chrome. Set `THAT_ONE_CHROME` to an explicit Chromium executable if needed. They check portrait touch input and zoomed desktop clicks, marker resizing, ignored letterboxing, image removal, keyboard selection, and retry when a server-committed submission loses its response.
+
+See the [remote transport design](REMOTE-TRANSPORT.md) for the separate private HTTPS pilot and two-device rehearsal.

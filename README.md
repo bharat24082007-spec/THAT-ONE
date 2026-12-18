@@ -1,12 +1,14 @@
 # THAT ONE
 
-**Point from anywhere.** · 0.3.0-dev · Controlled experimental prototype
+**Point from anywhere.** · 0.4.0-dev · Experimental
 
-[Download the Phase 3 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.3.0-dev/THAT-ONE-0.3.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.3.0-dev/THAT-ONE-0.3.0-dev.apk)
+[Download the Phase 4 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.4.0-dev/THAT-ONE-0.4.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.4.0-dev/THAT-ONE-0.4.0-dev.apk.sha256)
 
 Capture or import a reference photo, tap a distinctive point, and aim the rear camera at the scene. A ring marks the point when successive frames agree. The ring disappears as soon as a processed frame fails validation, when tracking expires, or when the camera pauses.
 
 The debug build can also share the reference with a browser via a private loopback service. The recipient chooses a point and confirms it. Android verifies the returned point against the saved reference before opening the camera. [Private exchange setup](docs/PRIVATE-EXCHANGE.md)
+
+When the camera needs more evidence, choose **Compare photo** to see the saved point and a close-up alongside the live preview. The comparison rings appear on the reference images. **Try automatic** returns to live matching with fresh confirmation.
 
 | State | What you’ll see |
 | --- | --- |
@@ -35,6 +37,7 @@ On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Connected tests 
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Research and dependency review](docs/RESEARCH.md)
+- [Phase 4 camera and assisted recovery evidence](docs/PHASE-4-RESULTS.md)
 - [Phase 3 verification and outstanding issues](docs/PHASE-3-RESULTS.md)
 - [Phase 2 comparison and verification](docs/PHASE-2-RESULTS.md)
 - [Phase 1 experiments and verification](docs/PHASE-1-RESULTS.md)
@@ -42,6 +45,7 @@ On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Connected tests 
 - [Ten-minute physical smoke test](docs/PHYSICAL-SMOKE-TEST.md)
 - [Comprehensive rear-camera protocol](docs/PHYSICAL-TEST.md)
 - [Phase 3 reference and point exchange plan](docs/PHASE-3-PLAN.md)
+- [Remote transport design and controlled two-device plan](docs/REMOTE-TRANSPORT.md)
 - [Third-party notices](app/src/main/assets/notices/THIRD-PARTY-NOTICES.txt)
 
 Physical-device verification and the independent 300-clip reliability gate are pending.

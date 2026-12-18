@@ -1,4 +1,4 @@
-THAT ONE 0.3.0-dev
+THAT ONE 0.4.0-dev
 Third-party components in the Android APK
 
 OpenCV 4.12.0

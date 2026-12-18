@@ -191,9 +191,11 @@ class MainActivity : ComponentActivity() {
 
                 if (permissionDenied) {
                     Text("Camera permission is needed to take a photo or locate a point.")
-                    TextButton(onClick = {
-                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ("package:" + packageName).toUri()))
-                    }) { Text("Open settings") }
+                    if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                        TextButton(onClick = {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ("package:" + packageName).toUri()))
+                        }) { Text("Open settings") }
+                    }
                 }
 
                 if (workspace.page == Page.Home && workspace.shareStatus != null) {
@@ -229,20 +231,28 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         Page.Select -> {
-                            Text("Reference photo", style = MaterialTheme.typography.headlineMedium)
+                            Text(if (workspace.pointReceived) "Point received" else "Reference photo",
+                                style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                if (workspace.shareOpen) "Your recipient can choose the point."
-                                else "Share the photo or tap a detail yourself.",
+                                when {
+                                    workspace.pointReceived -> "Open the camera and aim at the original scene."
+                                    workspace.shareOpen -> "The recipient can tap a detail in the photo."
+                                    sharingEnabled -> "Share the photo or tap a detail yourself."
+                                    else -> "Tap a detail in the photo."
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                             )
-                            ReferencePhoto(checkNotNull(workspace.reference), workspace.selection, model::select, Modifier.weight(1f))
-                            workspace.shareStatus?.let { Text(it, Modifier.padding(top = 8.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            ReferencePhoto(checkNotNull(workspace.reference),
+                                workspace.selection.takeUnless { workspace.shareOpen && !workspace.pointReceived },
+                                model::select, Modifier.weight(1f))
+                            if (!workspace.pointReceived) workspace.shareStatus?.let {
+                                Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (workspace.error != null) CameraNotice(checkNotNull(workspace.error))
                             if (sharingEnabled) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
+                                    if (!workspace.pointReceived) OutlinedButton(
                                         onClick = {
                                             val link = workspace.shareLink
                                             if (link != null) {
@@ -270,7 +280,7 @@ class MainActivity : ComponentActivity() {
                                 enabled = workspace.selection != null && !workspace.loading && workspace.error == null &&
                                     (!workspace.shareOpen || workspace.pointReceived),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).heightIn(min = 50.dp),
-                            ) { Text("Open camera") }
+                            ) { Text("Find") }
                         }
                     }
                 }
