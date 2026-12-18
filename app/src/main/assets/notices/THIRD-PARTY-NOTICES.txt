@@ -1,0 +1,29 @@
+THAT ONE 0.0.1-dev
+Third-party components in the Android APK
+
+OpenCV 4.12.0
+Copyright OpenCV contributors. Apache License, Version 2.0.
+The accompanying OpenCV-LICENSE.txt reproduces the upstream license and notices.
+https://github.com/opencv/opencv/tree/4.12.0
+
+AndroidX Activity, CameraX, Compose, Core, ExifInterface, and Lifecycle
+Copyright The Android Open Source Project and AndroidX contributors.
+Apache License, Version 2.0.
+https://android.googlesource.com/platform/frameworks/support/
+
+Kotlin standard library and kotlinx.coroutines
+Copyright JetBrains and contributors. Apache License, Version 2.0.
+https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
+
+Android NDK libc++ runtime
+LLVM contributors. Apache License, Version 2.0 with LLVM exceptions and
+additional original notices reproduced in LLVM-libcxx-LICENSE.txt.
+https://github.com/llvm/llvm-project/tree/main/libcxx
+
+The OpenCV AAR contains native third-party components. See
+OpenCV-THIRD-PARTY.txt for upstream notices. The x86 build includes
+Intel Integrated Performance Primitives for OpenCV 2022.1.0.
+Copyright (C) 2024 Intel Corporation. See the accompanying
+Intel-Simplified-Software-License.pdf and Intel's IPP licensing FAQ.
+https://www.intel.com/content/www/us/en/developer/articles/tool/intel-integrated-performance-primitives-faq.html

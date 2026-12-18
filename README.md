@@ -1,0 +1,39 @@
+# THAT ONE
+
+**Point from anywhere.** · 0.0.1-dev · Phase 0 Foundation
+
+[Download the Phase 0 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.0.1-dev/THAT-ONE-0.0.1-dev.apk)
+
+Capture or import a reference photo, tap a distinctive point, and aim the rear camera at the scene. A ring marks the point when successive frames agree. The ring disappears as soon as a processed frame fails validation, when tracking expires, or when the camera pauses.
+
+| State | What you’ll see |
+| --- | --- |
+| Searching | The app is looking for a usable alignment. |
+| Matched | The app has confirmed the projected point and shows a ring. |
+| Uncertain | The app needs stronger evidence and hides the ring. |
+| Lost | The app previously matched and has since missed several frames or stopped receiving fresh evidence. |
+
+Start with a textured, flat subject such as a printed label. Select a distinctive corner or printed detail with visible texture around it. Keep the selection away from the image edge. The app uses the Android photo picker and holds the working photo in memory. OpenCV runs on the device without ARCore.
+
+## Build and install
+
+Install the Android SDK Platform 37, Build Tools 36.0.0, and Platform Tools. The checked-in Gradle 9.7.1 wrapper verifies its distribution checksum. This checkpoint used JDK 25 to run Gradle and targets JVM 17 bytecode. The prototype targets Android 16 and can be installed on API 24 or later. The universal debug build bundles ARM and x86 OpenCV libraries. Use a rear camera for capture and relocation.
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+.\gradlew.bat :app:testDebugUnitTest :vision:testDebugUnitTest :app:lintDebug :vision:lintDebug
+.\gradlew.bat :vision:connectedDebugAndroidTest :app:connectedDebugAndroidTest
+```
+
+On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Connected tests require a booted emulator or authorized device. The signed debug APK is for sideloading.
+
+## Project records
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Research and dependency review](docs/RESEARCH.md)
+- [Benchmarks and verification](docs/BENCHMARK.md)
+- [Known limitations and Phase 1 recommendations](docs/PHASE-1.md)
+- [Third-party notices](app/src/main/assets/notices/THIRD-PARTY-NOTICES.txt)
+
+The Phase 0 prototype keeps the browser recipient flow and temporary sharing links in the product roadmap. The feasibility decision depends on physical-device evidence.

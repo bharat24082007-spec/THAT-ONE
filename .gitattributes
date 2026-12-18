@@ -1,0 +1,4 @@
+* text=auto eol=lf
+/gradlew text eol=lf
+/gradlew.bat text eol=crlf
+/app/src/main/assets/notices/OpenCV-THIRD-PARTY.txt whitespace=-blank-at-eol,-blank-at-eof
