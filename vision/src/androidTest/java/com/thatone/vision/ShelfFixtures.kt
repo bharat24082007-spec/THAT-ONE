@@ -19,7 +19,7 @@ internal const val SHELF_HEIGHT = 480
 
 internal enum class ShelfCase {
     Steady, Oblique, Dark, Bright, MotionBlur, Partial, Reacquire, Parallax, Rearranged,
-    Missing, Similar, DuplicateMoved, WrongShelf, Hidden, IdenticalReplacement;
+    Missing, Similar, DuplicateMoved, WrongShelf, Hidden, IdenticalReplacement, BothCopies;
 
     val isDetectableNegative get() = this in Missing..Hidden
 }
@@ -28,9 +28,9 @@ internal enum class ShelfCase {
  * Purpose-built renderings. No photography, external textures, real brands or personal data.
  * Each seed builds its own props, typography, colors and shelf layout.
  */
-internal class ShelfFixture(private val seed: Int) {
-    private val x = 300f + seed % 43
-    private val y = 221f + seed % 17
+internal class ShelfFixture(private val seed: Int, private val alternate: Boolean = false) {
+    private val x = if (alternate) 225f + seed % 99 else 300f + seed % 43
+    private val y = if (alternate) 205f + seed % 37 else 221f + seed % 17
     val selection = UnitPoint(x.toDouble() / SHELF_WIDTH, y.toDouble() / SHELF_HEIGHT)
 
     fun reference(): Mat = render(ShelfCase.Steady, 0, isReference = true).first
@@ -41,7 +41,8 @@ internal class ShelfFixture(private val seed: Int) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val sceneSeed = if (case == ShelfCase.WrongShelf) seed + 1239 else seed
         val random = Random(sceneSeed)
-        val step = if (isReference || case == ShelfCase.IdenticalReplacement) 0f else frame.toFloat()
+        val step = if (isReference || case == ShelfCase.IdenticalReplacement) 0f
+        else if (alternate) frame * 0.5f else frame.toFloat()
         val matrix = Matrix()
         val corners = floatArrayOf(0f, 0f, 640f, 0f, 640f, 480f, 0f, 480f)
         val moved = if (case == ShelfCase.Oblique) {
@@ -60,7 +61,8 @@ internal class ShelfFixture(private val seed: Int) {
         paint.shader = LinearGradient(0f, 0f, 640f, 480f, shade(), Color.rgb(50, 44, 39), Shader.TileMode.CLAMP)
         canvas.drawRect(-40f, -40f, 700f, 540f, paint)
         paint.shader = null
-        for (level in listOf(143f, 326f, 473f)) {
+        val shelves = if (alternate) listOf(119f, 330f, 431f) else listOf(143f, 326f, 473f)
+        for (level in shelves) {
             fill(-32f, level - 6, 680f, level + 17, Color.rgb(93, 67, 46))
             fill(-32f, level - 6, 680f, level - 1, Color.rgb(172, 129, 86))
             repeat(22) {
@@ -69,14 +71,14 @@ internal class ShelfFixture(private val seed: Int) {
                 fill(a, b, a + random.nextInt(8, 80), b + 1, shade())
             }
         }
-        for (level in listOf(139f, 322f, 468f)) {
+        for (level in shelves.map { it - if (it == 473f) 5 else 4 }) {
             var left = 18f
             repeat(12) { slot ->
-                val width = random.nextInt(22, 56).toFloat()
+                val width = if (alternate) random.nextInt(25, 66).toFloat() else random.nextInt(22, 56).toFloat()
                 val height = random.nextInt(59, 128).toFloat()
                 val top = level - height
                 val color = shade()
-                if (level != 322f || left + width < x - 82 || left > x + 82) {
+                if (level != shelves[1] - 4 || left + width < x - 82 || left > x + 82) {
                     fill(left + 5, top + 7, left + width + 9, level, Color.rgb(54, 49, 43))
                     if ((slot + sceneSeed) % 4 == 0) {
                         fill(left + width / 3, top, left + width * 0.68f, top + height * 0.36f, color)
@@ -118,8 +120,10 @@ internal class ShelfFixture(private val seed: Int) {
             }
             paint.typeface = Typeface.DEFAULT
         }
-        carton(128f, 228f, sceneSeed + 2)
-        carton(521f, 232f, if (case == ShelfCase.DuplicateMoved) seed else sceneSeed + 1)
+        carton(if (alternate) 105f else 128f, if (alternate) 221f else 228f, sceneSeed + 2)
+        val duplicate = case == ShelfCase.DuplicateMoved || case == ShelfCase.BothCopies
+        carton(if (alternate) 465f + seed % 77 else 521f, if (alternate) 218f + seed % 23 else 232f,
+            if (duplicate) seed else sceneSeed + 1)
         val targetX = if (case == ShelfCase.Rearranged) 422f else x
         val targetY = if (case == ShelfCase.Rearranged) y - 23 else y
         if (case != ShelfCase.Missing && case != ShelfCase.DuplicateMoved) {
@@ -140,9 +144,9 @@ internal class ShelfFixture(private val seed: Int) {
             Utils.bitmapToMat(bitmap, rgba)
             Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
             when (case) {
-                ShelfCase.Dark -> gray.convertTo(gray, -1, 0.33 - 0.025 * frame, 8.0)
+                ShelfCase.Dark -> gray.convertTo(gray, -1, 0.33 - 0.025 * step, 8.0)
                 ShelfCase.Bright -> gray.convertTo(gray, -1, 1.5, 24.0)
-                ShelfCase.MotionBlur -> Imgproc.blur(gray, gray, Size(5.0 + frame * 2, 1.0))
+                ShelfCase.MotionBlur -> Imgproc.blur(gray, gray, Size(5.0 + step * 2, 1.0))
                 else -> Unit
             }
             val projected = floatArrayOf(targetX, targetY)

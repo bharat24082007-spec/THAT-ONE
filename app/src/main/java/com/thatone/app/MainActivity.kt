@@ -312,10 +312,18 @@ internal fun DrawScope.drawReticle(point: Offset, radius: Float, color: Color) {
 @Composable
 internal fun TrackingBadge(state: TrackingState) {
     val colors = MaterialTheme.colorScheme
+    val title = when (state) {
+        TrackingState.Searching -> "Searching"
+        TrackingState.Matched -> "Visual match found"
+        TrackingState.Uncertain -> "Checking match"
+        TrackingState.Ambiguous -> "Ambiguous match"
+        TrackingState.Lost -> "Target lost"
+    }
     val description = when (state) {
         TrackingState.Searching -> "Aim at the reference scene"
         TrackingState.Matched -> "Selected point located"
         TrackingState.Uncertain -> "Hold steady and include more detail"
+        TrackingState.Ambiguous -> "Include more of the original surroundings"
         TrackingState.Lost -> "Return to the reference scene"
     }
     Surface(
@@ -324,7 +332,7 @@ internal fun TrackingBadge(state: TrackingState) {
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text(state.name, color = if (state == TrackingState.Matched) colors.primary else colors.onSurface,
+            Text(title, color = if (state == TrackingState.Matched) colors.primary else colors.onSurface,
                 fontWeight = FontWeight.Bold)
             Text(description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }

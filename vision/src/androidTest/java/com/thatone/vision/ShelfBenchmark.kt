@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,13 +26,18 @@ class ShelfBenchmark {
         val seeds = when (split) {
             "development" -> listOf(18, 55)
             "heldout" -> listOf(109, 382, 731)
+            "phase2-heldout" -> listOf(143, 259, 744, 975)
             else -> error("Unknown shelf split")
         }
         Log.i(TAG, "split,method,scene,clip,frame,negative,prepared,truth_x,truth_y,match_x,match_y," +
             "reason,marker_x,marker_y,matcher_us")
-        for (method in FeatureMethod.entries) {
+        val newScenes = split == "phase2-heldout"
+        val methods = options.getString("shelfMethods",
+            "ORB,ORB_CONTEXT,ORB_ANCHORED,ORB_ANCHORED_ADAPTIVE,ORB_ANCHORED_FLOW")
+            .split(',').map(FeatureMethod::valueOf)
+        for (method in methods) {
             for (seed in seeds) {
-                val scene = ShelfFixture(seed)
+                val scene = ShelfFixture(seed, alternate = newScenes)
                 val reference = scene.reference()
                 try {
                     Relocator(method).use { engine ->
@@ -39,8 +45,10 @@ class ShelfBenchmark {
                         repeat(6) { engine.match(reference) }
                         val started = System.nanoTime()
                         for (case in ShelfCase.entries) {
+                            if (!newScenes && case == ShelfCase.BothCopies) continue
+                            engine.resetTracking()
                             val gate = TrackingGate()
-                            repeat(if (case == ShelfCase.Reacquire) 13 else 6) { index ->
+                            repeat(if (case == ShelfCase.Reacquire) 13 else if (newScenes) 12 else 6) { index ->
                                 val (image, truth) = scene.render(case, index)
                                 try {
                                     Core.setRNGSeed(seed + index)
@@ -90,6 +98,34 @@ class ShelfBenchmark {
             assertEquals(ReferenceIssue.Blur, assessNeighborhood(image, center))
         } finally {
             image.release()
+        }
+    }
+
+    @Test fun movedDuplicateNeverConfirmsInTheTwoPhaseOneFailureScenes() {
+        assertTrue(OpenCVLoader.initLocal())
+        for (seed in listOf(382, 731)) {
+            val fixture = ShelfFixture(seed)
+            val reference = fixture.reference()
+            try {
+                Relocator(LIVE_MATCHER).use { engine ->
+                    assertTrue(engine.prepare(reference, fixture.selection))
+                    val gate = TrackingGate()
+                    repeat(3) { index -> gate.update(engine.match(reference), index * 100L) }
+                    assertEquals(TrackingState.Matched, gate.current(200).state)
+                    repeat(6) { index ->
+                        val (frame, _) = fixture.render(ShelfCase.DuplicateMoved, index)
+                        try {
+                            Core.setRNGSeed(seed + index)
+                            assertNull("Shown marker in scene $seed, frame $index",
+                                gate.update(engine.match(frame), (index + 3) * 100L).point)
+                        } finally {
+                            frame.release()
+                        }
+                    }
+                }
+            } finally {
+                reference.release()
+            }
         }
     }
 

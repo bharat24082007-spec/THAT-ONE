@@ -118,7 +118,7 @@ internal fun LiveCamera(
             checkNotNull(reference),
             checkNotNull(selected),
             generation,
-            report = { result, frameGeometry, observedAt, frameGeneration ->
+            report = { result, frameGeometry, observedAt, frameGeneration, analysisMs ->
                 main.execute {
                     if (active.get() && generation.get() == frameGeneration &&
                         owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -132,7 +132,7 @@ internal fun LiveCamera(
                         display = gate.update(mapped, observedAt, now)
                         if (Log.isLoggable(VISION_LOG_TAG, Log.DEBUG)) {
                             val decision = (mapped as? FrameMatch.Rejected)?.reason?.name ?: "Accepted"
-                            Log.d(VISION_LOG_TAG, "$decision,${now - observedAt},${display.state}")
+                            Log.d(VISION_LOG_TAG, "$decision,${now - observedAt},${display.state},$analysisMs,${LIVE_MATCHER.name}")
                         }
                     }
                 }
@@ -325,11 +325,12 @@ private class CameraAnalyzer(
     private val bitmap: Bitmap,
     private val selected: UnitPoint,
     private val generation: AtomicInteger,
-    private val report: (FrameMatch, FrameGeometry?, Long, Int) -> Unit,
+    private val report: (FrameMatch, FrameGeometry?, Long, Int, Long) -> Unit,
     private val onError: (String) -> Unit,
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private var engine: Relocator? = null
     private var lastAt: Long? = null
+    private var previousGeneration: Int? = null
     private var failed = false
 
     override fun analyze(image: ImageProxy) {
@@ -338,13 +339,18 @@ private class CameraAnalyzer(
         try {
             if (failed || lastAt?.let { observedAt - it < 75 } == true) return
             val relocator = engine ?: prepare() ?: return
-            lastAt = SystemClock.elapsedRealtime()
+            if (frameGeneration != previousGeneration || lastAt?.let { observedAt - it > 250 } == true) {
+                relocator.resetTracking()
+            }
+            previousGeneration = frameGeneration
+            val startedAt = SystemClock.elapsedRealtime()
+            lastAt = startedAt
             val rotation = image.imageInfo.rotationDegrees
             val outcome = matchFrame(relocator, image, rotation)
             val geometry = if (outcome is FrameMatch.Accepted) FrameGeometry(
                 rotation, Rect(image.cropRect), Matrix(image.imageInfo.sensorToBufferTransformMatrix),
             ) else null
-            report(outcome, geometry, observedAt, frameGeneration)
+            report(outcome, geometry, observedAt, frameGeneration, SystemClock.elapsedRealtime() - startedAt)
         } catch (_: Exception) {
             fail("Live matching stopped. Go back and try again.")
         } catch (_: LinkageError) {

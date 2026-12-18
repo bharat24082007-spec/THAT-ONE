@@ -29,7 +29,8 @@ def summarize(clips):
         clip.sort(key=lambda row: int(row["frame"]))
         frames += len(clip)
         assert [int(row["frame"]) for row in clip] == list(range(len(clip)))
-        assert len(clip) == (13 if clip[0]["clip"] == "Reacquire" else 6)
+        expected = 13 if clip[0]["clip"] == "Reacquire" else 12 if clip[0]["split"] == "phase2-heldout" else 6
+        assert len(clip) == expected
         fully_negative = all(row["negative"] == "detectable" for row in clip)
         negative_clips += fully_negative
         if fully_negative:

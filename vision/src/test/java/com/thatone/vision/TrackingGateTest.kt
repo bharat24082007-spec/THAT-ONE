@@ -47,4 +47,14 @@ class TrackingGateTest {
         assertEquals(TrackingDisplay(TrackingState.Uncertain), gate.update(weak, 0))
         assertEquals(TrackingDisplay(TrackingState.Searching), gate.current(500))
     }
+
+    @Test fun ambiguityClearsTheMarkerAndDiscardsOlderObservations() {
+        val gate = TrackingGate()
+        repeat(3) { gate.update(hit, it * 80L) }
+        assertEquals(TrackingDisplay(TrackingState.Ambiguous), gate.update(FrameMatch.Rejected(Rejection.Ambiguity), 240))
+        assertEquals(TrackingDisplay(TrackingState.Ambiguous), gate.update(hit, 200, now = 250))
+        assertNull(gate.update(hit, 320).point)
+        assertNull(gate.update(hit, 400).point)
+        assertEquals(hit.point, gate.update(hit, 480).point)
+    }
 }

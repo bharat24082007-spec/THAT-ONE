@@ -7,9 +7,9 @@ data class UnitPoint(val x: Double, val y: Double) {
     fun distanceTo(other: UnitPoint): Double = hypot(x - other.x, y - other.y)
 }
 
-enum class TrackingState { Searching, Matched, Uncertain, Lost }
+enum class TrackingState { Searching, Matched, Uncertain, Ambiguous, Lost }
 
-enum class Rejection { Features, Geometry, LocalSupport, Appearance, Context, OutsideView }
+enum class Rejection { Features, Geometry, LocalSupport, Appearance, Context, OutsideView, Anchor, Ambiguity }
 
 sealed interface FrameMatch {
     data class Accepted(val point: UnitPoint) : FrameMatch
@@ -31,7 +31,9 @@ class TrackingGate {
 
     fun update(result: FrameMatch, observedAt: Long, now: Long = observedAt): TrackingDisplay {
         current(now)
-        if (now - observedAt >= MAX_AGE_MS) return display
+        if (now - observedAt !in 0 until MAX_AGE_MS ||
+            lastFrameAt?.let { observedAt <= it } == true
+        ) return display
         lastFrameAt = observedAt
         val point = (result as? FrameMatch.Accepted)?.point?.takeIf(UnitPoint::inBounds)
         if (point == null) {
@@ -41,6 +43,7 @@ class TrackingGate {
             val hasEvidence = result is FrameMatch.Rejected && result.reason != Rejection.Features
             display = TrackingDisplay(
                 when {
+                    result is FrameMatch.Rejected && result.reason == Rejection.Ambiguity -> TrackingState.Ambiguous
                     hasMatched && misses >= LOSS_FRAMES -> TrackingState.Lost
                     hasMatched || hasEvidence -> TrackingState.Uncertain
                     else -> TrackingState.Searching

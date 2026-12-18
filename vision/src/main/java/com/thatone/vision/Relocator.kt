@@ -31,22 +31,29 @@ enum class FeatureMethod(internal val norm: Int, internal val ratio: Float, inte
     ORB_CONTEXT(Core.NORM_HAMMING, 0.78f, 66f),
     AKAZE(Core.NORM_HAMMING, 0.78f, Float.POSITIVE_INFINITY),
     SIFT(Core.NORM_L2, 0.78f, Float.POSITIVE_INFINITY),
+    ORB_ANCHORED(Core.NORM_HAMMING, 0.78f, 66f),
+    ORB_ANCHORED_ADAPTIVE(Core.NORM_HAMMING, 0.78f, 66f),
+    ORB_ANCHORED_FLOW(Core.NORM_HAMMING, 0.78f, 66f);
+
+    internal val sceneAnchored get() = this == ORB_ANCHORED || this == ORB_ANCHORED_ADAPTIVE || this == ORB_ANCHORED_FLOW
 }
 
-val LIVE_MATCHER = FeatureMethod.ORB_CONTEXT
+val LIVE_MATCHER = FeatureMethod.ORB_ANCHORED_ADAPTIVE
 
 /** Owned by a single analysis thread. All public matching coordinates refer to upright images. */
 class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoCloseable {
     private val detector = when (method) {
-        FeatureMethod.ORB, FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT -> ORB.create(1400)
+        FeatureMethod.ORB, FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT,
+        FeatureMethod.ORB_ANCHORED, FeatureMethod.ORB_ANCHORED_ADAPTIVE, FeatureMethod.ORB_ANCHORED_FLOW -> ORB.create(1400)
         FeatureMethod.AKAZE -> AKAZE.create().apply { maxPoints = 1400 }
         FeatureMethod.SIFT -> SIFT.create(1400)
     }
     private val matcher = BFMatcher.create(method.norm, false)
-    private val contrast = if (method in setOf(FeatureMethod.ORB_CONTRAST, FeatureMethod.ORB_CONTEXT)) {
+    private val contrast = if (method.sceneAnchored || method == FeatureMethod.ORB_CONTRAST || method == FeatureMethod.ORB_CONTEXT) {
         Imgproc.createCLAHE(2.5, Size(8.0, 8.0))
     } else null
     private var reference: Reference? = null
+    private val flow = if (method == FeatureMethod.ORB_ANCHORED_FLOW) VerifiedFlow() else null
 
     fun prepare(bitmap: Bitmap, selection: UnitPoint): Boolean {
         val rgba = Mat()
@@ -63,24 +70,32 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
 
     fun prepare(gray: Mat, selection: UnitPoint): Boolean {
         require(selection.inBounds())
+        resetTracking()
         reference?.features?.close()
         reference = null
         val image = workingImage(gray)
-        val mask = Mat.zeros(image.size(), CvType.CV_8UC1)
+        val mask = if (method.sceneAnchored) Mat() else Mat.zeros(image.size(), CvType.CV_8UC1)
         try {
             val center = Point(selection.x * image.cols(), selection.y * image.rows())
             val shortEdge = min(image.cols(), image.rows())
             val patch = SamplePatch.create(image, center, shortEdge * 0.06) ?: return false
-            val context = if (method == FeatureMethod.ORB_CONTEXT) {
+            val context = if (method == FeatureMethod.ORB_CONTEXT || method.sceneAnchored) {
                 SamplePatch.context(image, center, shortEdge * 0.21) ?: return false
             } else null
-            Imgproc.circle(mask, center, (shortEdge * 0.28).roundToInt(), Scalar(255.0), -1)
+            if (!method.sceneAnchored) {
+                Imgproc.circle(mask, center, (shortEdge * 0.28).roundToInt(), Scalar(255.0), -1)
+            }
+            val scene = if (method.sceneAnchored) {
+                SceneVerification(image, center, shortEdge.toDouble(), patch, checkNotNull(context),
+                    method != FeatureMethod.ORB_ANCHORED, flow, ::hasSupportAround)
+            } else null
             val features = features(image, mask)
-            if (features.points.size < MIN_INLIERS) {
+            val localCount = features.points.count { hypot(it.x - center.x, it.y - center.y) <= shortEdge * 0.25 }
+            if (features.points.size < MIN_INLIERS || method.sceneAnchored && localCount < 7) {
                 features.close()
                 return false
             }
-            reference = Reference(features, center, shortEdge * 0.21, patch, context)
+            reference = Reference(features, center, shortEdge * 0.21, patch, context, scene)
             return true
         } finally {
             mask.release()
@@ -94,13 +109,18 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
         val mask = Mat()
         try {
             return features(frame, mask).use { live ->
-                if (live.points.size < MIN_INLIERS) return FrameMatch.Rejected(Rejection.Features)
-                val forward = ratioMatches(ref.features.descriptors, live.descriptors)
-                if (forward.size < MIN_INLIERS) return FrameMatch.Rejected(Rejection.Features)
-                val reverse = ratioMatches(live.descriptors, ref.features.descriptors)
-                val pairs = forward.filter { (a, b) -> reverse[b] == a }
-                if (pairs.size < MIN_INLIERS) return FrameMatch.Rejected(Rejection.Features)
-                align(ref, frame, pairs.map { ref.features.points[it.key] }, pairs.map { live.points[it.value] })
+                val pairs = if (live.points.size < MIN_INLIERS) emptyList() else {
+                    val forward = ratioMatches(ref.features.descriptors, live.descriptors)
+                    if (forward.size < MIN_INLIERS) emptyList() else {
+                        val reverse = ratioMatches(live.descriptors, ref.features.descriptors)
+                        forward.mapNotNull { (a, b) ->
+                            if (reverse[b] == a) Correspondence(ref.features.points[a], live.points[b]) else null
+                        }
+                    }
+                }
+                if (ref.scene != null) ref.scene.verify(frame, pairs)
+                else if (pairs.size < MIN_INLIERS) FrameMatch.Rejected(Rejection.Features)
+                else align(ref, frame, pairs.map(Correspondence::reference), pairs.map(Correspondence::live))
             }
         } finally {
             mask.release()
@@ -191,12 +211,17 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
     }
 
     override fun close() {
+        resetTracking()
         reference?.features?.close()
         reference = null
         detector.clear()
         matcher.clear()
         contrast?.collectGarbage()
         contrast?.clear()
+    }
+
+    fun resetTracking() {
+        flow?.reset()
     }
 
     private fun workingImage(gray: Mat): Mat {
@@ -224,6 +249,7 @@ class Relocator(private val method: FeatureMethod = FeatureMethod.ORB) : AutoClo
         val supportRadius: Double,
         val patch: SamplePatch,
         val context: SamplePatch.Context?,
+        val scene: SceneVerification?,
     )
 
     private companion object {
@@ -299,10 +325,12 @@ internal class SamplePatch private constructor(
             }
     }
 
-    fun agreesWith(sampler: GraySampler, warp: Homography, stricter: Boolean): Boolean {
+    fun agreesWith(sampler: GraySampler, warp: Homography, stricter: Boolean): Boolean =
+        agreesWith(sampler, warp, if (stricter) 0.78 else 0.65, 0.55)
+
+    fun agreesWith(sampler: GraySampler, warp: Homography, centerThreshold: Double, surroundThreshold: Double): Boolean {
         val correlations = tiles.map { tile -> tile?.correlation(sampler, warp) ?: 0.0 }
-        return correlations.first() >= (if (stricter) 0.78 else 0.65) &&
-            correlations.drop(1).count { it >= 0.55 } >= 2
+        return correlations.first() >= centerThreshold && correlations.drop(1).count { it >= surroundThreshold } >= 2
     }
 
     internal class Context(private val tiles: List<Tile>) {
