@@ -32,8 +32,9 @@ export async function testStage(t, quotas) {
     const audience = origin + '/api/sender';
     const database = join(directory, 'test.sqlite');
     const capabilityKey = randomBytes(32);
+    const allowedSenders = new Set(senders);
     const authenticate = senderAuthenticator({
-        issuer, jwksUrl: issuer + '/jwks', audience, clientId, allowedSenders: new Set(senders),
+        issuer, jwksUrl: issuer + '/jwks', audience, clientId, allowedSenders,
     });
     let offset = 0;
     const now = () => Date.now() - 1_200_000 + offset;
@@ -59,6 +60,7 @@ export async function testStage(t, quotas) {
     };
     const request = (path, options) => http(tls.ca, origin + path, options);
     return { origin, request, token, tls, now, database, errors,
+        suspendAllSenders: () => allowedSenders.clear(),
         advance: duration => { offset += duration; },
         restart: async () => { await close(server); await start(); } };
 }

@@ -42,6 +42,7 @@ data class Workspace(
     val shareOpen: Boolean = false,
     val sharePendingDeletion: Boolean = false,
     val pointReceived: Boolean = false,
+    val pointSubmitted: Boolean = false,
     val shareRemote: Boolean = false,
     val shareExpiresAt: Long? = null,
     val uploadProgress: Float? = null,
@@ -94,7 +95,7 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         val current = state.value
         if (current.loading || current.restoreFailed) return
         if (page == Page.Locate && (current.page != Page.Select || current.selection == null ||
-                current.error != null || share?.let { it.referenceId == current.referenceId && it.operation == null } == true)
+                current.error != null || share?.let { it.referenceId == current.referenceId && it.operation == null && !it.revoking } == true)
         ) return
         if (page == Page.Capture && current.page != Page.Home) return
         state.update { it.copy(page = page, error = null) }
@@ -104,7 +105,7 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         if (state.value.loading) return
         when (state.value.page) {
             Page.Locate -> state.update { it.copy(page = Page.Select, error = null) }
-            Page.Capture -> state.value = Workspace()
+            Page.Capture -> state.update { it.copy(page = Page.Home, error = null) }
             Page.Select, Page.Home -> Unit
         }
     }
@@ -341,7 +342,11 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
             return
         } catch (error: ExchangeFailure) {
             if (share == session && !state.value.loading && (error.status == 410 || error.status == 404)) {
-                forgetShare(if (error.reason == "expired") "Link expired." else "Link unavailable.")
+                forgetShare(when (error.reason) {
+                    "expired" -> "Link expired."
+                    "revoked" -> "Link revoked."
+                    else -> "Link unavailable."
+                })
             }
             if (share == session && error.status == 401) {
                 senderSubject = null
@@ -398,6 +403,7 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
                 shareExpiresAt = session?.takeIf { it.link != null }?.expiresAt,
                 senderSignedIn = senderSubject != null,
                 pointReceived = session?.operation != null && it.selection != null,
+                pointSubmitted = session?.operation != null,
                 shareStatus = when {
                     session == null -> null
                     session.revoking -> "Link revocation pending."

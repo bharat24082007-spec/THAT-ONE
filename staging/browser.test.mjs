@@ -87,10 +87,14 @@ test('the browser retries a confirmation whose response was lost, and clears rev
     await page.getByRole('heading', { name: 'Point sent' }).waitFor();
     assert.equal((await from.read()).json().point.x, .51);
     const revoked = makeShare(stage);
-    await open(revoked);
+    const revokedLink = (await revoked.publish()).json().link;
+    await page.goto(revokedLink);
+    await page.getByRole('heading', { name: 'Point it out' }).waitFor();
     assert.equal((await revoked.read(undefined, 'DELETE')).status, 200);
     await page.getByRole('heading', { name: /Photo unavailable|Link expired/ }).waitFor();
     assert.equal(await page.locator('img').isVisible(), false);
+    await page.goto(revokedLink);
+    await page.getByRole('heading', { name: 'Link turned off' }).waitFor();
     const expired = makeShare(stage);
     const reply = await expired.publish();
     stage.advance(600_100);

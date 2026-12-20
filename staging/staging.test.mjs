@@ -19,7 +19,8 @@ test('TLS validation, sender identity and role boundaries', async t => {
     }), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
     const from = makeShare(stage);
     assert.equal((await stage.request(from.sender)).status, 401);
-    assert.equal((await from.publish()).status, 201);
+    const published = await from.publish();
+    assert.equal(published.status, 201);
     assert.equal((await from.read({ sub: senders[1] })).status, 404);
     assert.equal((await from.read({ sub: senders[1] }, 'DELETE')).status, 404);
     for (const claims of [{ sub: 'unlisted' }, { aud: 'other' }, { scope: 'openid' },
@@ -31,6 +32,14 @@ test('TLS validation, sender identity and role boundaries', async t => {
     assert.equal((await stage.request(from.recipient + '/photo',
         { headers: { Authorization: 'Bearer ' + await stage.token() } })).status, 404);
     assert.equal((await from.read()).status, 200);
+
+    stage.suspendAllSenders();
+    await stage.restart();
+    assert.equal((await from.read()).status, 401);
+    assert.equal((await from.read(undefined, 'DELETE')).status, 401);
+    const session = await from.redeem(published.json().link);
+    assert.equal(session.reply.status, 200);
+    assert.equal((await from.confirm(session)).status, 200);
 });
 
 test('the shared storage budget includes concurrent accounts and canonical pixels exclude uploaded metadata', async t => {

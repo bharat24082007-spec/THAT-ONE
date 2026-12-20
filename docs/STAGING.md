@@ -1,6 +1,6 @@
 # Private HTTPS staging
 
-Phase 5 adds a separate service under `staging/`. The Phase 4 loopback service and its USB rehearsal are documented in [Private point exchange](PRIVATE-EXCHANGE.md). Run each service on its own port.
+The private HTTPS service lives under `staging/`. The Phase 4 loopback service and its USB rehearsal are documented in [Private point exchange](PRIVATE-EXCHANGE.md). Run each service on its own port.
 
 ## Hosting comparison
 
@@ -33,6 +33,7 @@ From the repository root, build and install the fixture APK on a disposable emul
 
 ```powershell
 .\gradlew.bat :app:assembleDebug `
+  '-PthatOneRehearsal=true' `
   '-PthatOneStagingOrigin=https://localhost:8443' `
   '-PthatOneOidcIssuer=https://localhost:9443' `
   '-PthatOneOidcClientId=that-one-android-fixture' `
@@ -48,7 +49,7 @@ In the disposable emulator's Settings, install the test CA through **Security & 
 
 To keep an existing app installation separate, add `-PthatOneIsolatedDebug=true` to the Gradle command.
 
-Use a synthetic photo. In THAT ONE, choose **Share → Sign in to share → Share photo → Share link**. Open the recipient URL in a separate browser, tap, adjust, and confirm. Return to the app and check the receipt. Try **Revoke link** and **Delete photo**. Reset the browser/test emulator state, remove the reverse mappings and the test CA, and stop the fixture after rehearsal. The workstation fixture uses loopback forwarding even when the sender and recipient run in separate clients.
+Use a synthetic photo. In THAT ONE, choose **Share photo → Sign in to share → Share photo → Share link**. Open the recipient URL in a separate browser, tap, adjust, and confirm. Return to the app and check the receipt. Try **Turn off link** and **Delete photo**. Reset the browser/test emulator state, remove the reverse mappings and the test CA, and stop the fixture after rehearsal. The workstation fixture uses loopback forwarding even when the sender and recipient run in separate clients.
 
 ## Approved private pilot
 
@@ -75,7 +76,7 @@ Use a synthetic photo. In THAT ONE, choose **Share → Sign in to share → Shar
 ```
 
 4. Use `npm ci --omit=dev` in `staging/` and start `node start.mjs /etc/that-one/staging.json`. Keep both the `exchange/` and `staging/` source directories at the same relative paths. Use a supervisor with restart on failure. On Linux, grant the service `CAP_NET_BIND_SERVICE` for port 443 as needed. Renew certificates before expiry and restart the service to load the new chain. Stop the listener to suspend the exchange. To suspend one sender, remove its subject from the file and restart, then revoke its access at the provider. The changes deny all sender API calls for that identity. Already shared recipient links still expire independently.
-5. Build the Android APK with the same origin, issuer, client ID, and audience using the Gradle properties shown above. Omit `thatOneOidcAudienceParameter` for Auth0. Use a controlled signing certificate and update `androidFingerprints` accordingly. Verify `GET /.well-known/assetlinks.json` via HTTPS and check the on-device association with `adb shell pm get-app-links com.thatone.app`. The callback filter covers only `/oauth/callback`. [Android App Links verification](https://developer.android.com/training/app-links/verify-applinks)
+5. Build the Android release with the matching origin, issuer, client ID, and audience using the [pilot build command](#phase-6-pilot-deployment-checklist). Use a controlled signing certificate and update `androidFingerprints` accordingly. Verify `GET /.well-known/assetlinks.json` via HTTPS and check the on-device association with `adb shell pm get-app-links com.thatone.app`. The callback filter covers only `/oauth/callback`. [Android App Links verification](https://developer.android.com/training/app-links/verify-applinks)
 6. Follow the two-device authorization, exchange, and physical test plans in [Remote transport](REMOTE-TRANSPORT.md) and [Physical smoke test](PHYSICAL-SMOKE-TEST.md). Keep diagnostics aggregate and use synthetic or authorized inputs.
 
 ## Data and limits
@@ -85,3 +86,26 @@ Use a synthetic photo. In THAT ONE, choose **Share → Sign in to share → Shar
 - Confirmation removes the PNG in the same database transaction that commits the point. The sender may retrieve the point until revocation or expiry. Revocation removes the image, coordinates and browser sessions immediately. Expiry denies reads even before the five-second cleanup pass. A tombstone retains the share ID, keyed owner identifier, expiry and state for up to ten minutes past expiry. Upload counters expire after an hour. The client retries the same share UUID and verifies the server receipt against the reference UUID and dimensions. Only one confirmation wins per share.
 - Staging permits three live links per sender, 20 admitted upload attempts per sender per rolling hour, 9 MiB per attempted upload, edges up to 1440 px, 48 MiB of aggregate photo bytes, and 512 live or tombstone rows. Request, socket, session and concurrent upload limits bound smaller resources. Failed or interrupted admitted uploads still count. Android keeps a queued revocation across restarts and processes it while the app is open and connected.
 - SQLite secure deletion covers application rows and database pages. Crash-recovery journals can temporarily contain old pages. Filesystem copies, device screenshots, and forensic erase on SSDs are outside that guarantee. Use an encrypted, non-backed-up volume and monitor disk capacity. The single-node service has no high availability or independent abuse monitoring.
+## Phase 6 pilot deployment checklist
+
+Use the example files in [staging/deploy](../staging/deploy/). Copy the JSON into the proposed host's private configuration directory and fill in the approved origin, private interface, OIDC client, sender subjects and signing fingerprints. The example unit expects an encrypted filesystem mounted at `/var/lib/that-one`. Install both service source directories under `/opt/that-one/`, install the staging production dependencies, and validate the unit with `systemd-analyze verify` on the selected host. Confirm the service user can read its configuration and write only the encrypted data directory.
+
+Use the release build for the hosted pilot. Build with the fixed approved values and sign the APK with the owner-controlled certificate. When signing the unsigned Gradle output directly, align it with `zipalign -P 16 -f -v 4` first. Read the final certificate fingerprint with `apksigner verify --print-certs` and publish that fingerprint in the pilot asset association.
+
+```powershell
+.\gradlew.bat :app:assembleRelease `
+  '-PthatOneStagingOrigin=https://exchange.example.net' `
+  '-PthatOneOidcIssuer=https://tenant.example.auth0.com/' `
+  '-PthatOneOidcClientId=<public native-client ID>' `
+  '-PthatOneOidcAudience=https://exchange.example.net/api/sender'
+```
+
+The default offline build and hosted release use the Android system trust store and block cleartext. The opt-in rehearsal adds development trust only to debugging builds and disables the release variant. The hosted listener accepts one explicit private address on port 443 and checks the leaf certificate name and validity dates at startup.
+
+After the owner approves the host, domain, provider and devices:
+
+1. Restrict the listener with network firewall and overlay rules. Confirm an unenrolled client cannot reach the HTTPS service.
+2. Serve and check `/.well-known/assetlinks.json` via HTTPS. Run `adb shell pm verify-app-links --re-verify com.thatone.app`, then `adb shell pm get-app-links com.thatone.app` on Android 12 and newer. Require the host to show `verified`. Test the actual OAuth callback. [Android App Links verification](https://developer.android.com/training/app-links/verify-applinks)
+3. Validate hostname and chain trust from each enrolled device. Renew the certificate, replace the certificate files atomically, restart the service, and verify the new serial and expiry over HTTPS.
+4. Sign in as an invited sender. Remove the test subject from `allowedSenders`, restart the service, revoke its provider grant, then confirm all sender API calls fail. Use an empty list to suspend all senders while existing recipient links follow their own lifetime.
+5. Run the [controlled two-device plan](REMOTE-TRANSPORT.md#controlled-two-device-test-plan) across separate networks. Exercise interrupted upload, confirmation and deletion, plus expiry, revocation, and operator shutdown. Review aggregate evidence and verify retention on the approved encrypted volume.

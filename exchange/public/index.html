@@ -3,26 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>THAT ONE · Select a point</title>
+  <title>THAT ONE · Choose a detail</title>
   <link rel="stylesheet" href="/recipient.css">
   <script type="module" src="/recipient.js"></script>
 </head>
 <body>
   <main>
-    <header><span class="brand-dot" aria-hidden="true"></span> THAT ONE</header>
+    <header><span class="brand-mark" aria-hidden="true"></span><span>THAT ONE</span></header>
     <section aria-labelledby="title">
-      <h1 id="title">Opening photo</h1>
-      <p id="status" role="status" aria-live="polite">Connecting to the shared reference.</p>
+      <div class="intro">
+        <h1 id="title" tabindex="-1">Opening photo</h1>
+        <p id="status" role="status">Connecting to the shared photo.</p>
+      </div>
       <div id="photo-area" hidden>
         <div id="image-wrap">
           <img id="reference" alt="Shared reference photo" draggable="false">
-          <button id="pick" type="button" aria-label="Select a point on the photo. Press Enter for the center or use the arrow keys.">
+          <button id="pick" type="button" aria-label="Choose a point on the photo" aria-describedby="keyboard-help">
             <span id="marker" hidden aria-hidden="true"></span>
           </button>
         </div>
+        <p class="sr-only" id="keyboard-help">Press Enter for the center. Use arrow keys to move the point. Hold Shift for smaller moves.</p>
+        <output class="sr-only" id="position" role="status"></output>
       </div>
-      <button id="confirm" type="button" disabled hidden>Confirm point</button>
-      <button id="retry" type="button" hidden>Try again</button>
+      <div class="actions">
+        <button id="confirm" type="button" disabled hidden>Confirm point</button>
+        <p id="privacy" hidden>You can send one point. No account needed.</p>
+        <button id="retry" type="button" hidden>Try again</button>
+      </div>
     </section>
   </main>
 </body>

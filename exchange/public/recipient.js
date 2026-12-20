@@ -6,6 +6,8 @@ const pick = document.querySelector('#pick');
 const marker = document.querySelector('#marker');
 const confirm = document.querySelector('#confirm');
 const retry = document.querySelector('#retry');
+const privacy = document.querySelector('#privacy');
+const position = document.querySelector('#position');
 const link = location.hash.slice(1).match(/^([0-9a-f-]{36})\.([\w-]{43})$/);
 // Keep the capability in this document's memory. A reload requires reopening the original link.
 if (location.hash) history.replaceState(null, '', location.pathname);
@@ -18,22 +20,25 @@ let checking = false;
 
 function closePhoto() {
     clearInterval(poll);
-    area.hidden = confirm.hidden = true;
+    area.hidden = confirm.hidden = privacy.hidden = true;
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoUrl = undefined;
     image.removeAttribute('src');
 }
 
 function end(heading, message) {
+    const restoreFocus = submitting || document.activeElement !== document.body;
     finished = true;
     closePhoto();
     retry.hidden = true;
     title.textContent = heading;
     status.textContent = message;
+    if (restoreFocus) title.focus();
 }
 
 function unavailable(error) {
     if (error === 'expired') end('Link expired', 'Ask the sender for a new link.');
+    else if (error === 'revoked') end('Link turned off', 'Ask the sender for a new link.');
     else end('Photo unavailable', 'Ask the sender to share the photo again.');
 }
 
@@ -67,8 +72,8 @@ async function open() {
         });
         if (image.naturalWidth !== reference.width || image.naturalHeight !== reference.height) return unavailable();
         title.textContent = 'Point it out';
-        status.textContent = 'Tap a detail in the photo. You can adjust it before sending.';
-        area.hidden = confirm.hidden = false;
+        status.textContent = 'Tap the exact detail. Tap again to move the point, then confirm.';
+        area.hidden = confirm.hidden = privacy.hidden = false;
         poll = setInterval(checkActive, remote ? 3000 : 1500);
     } catch (error) {
         if (error.code && !['try_later', 'unavailable_transient'].includes(error.code)) return unavailable(error.code);
@@ -100,6 +105,7 @@ function select(x, y) {
     marker.style.top = `${y * 100}%`;
     marker.hidden = false;
     confirm.disabled = false;
+    position.textContent = Math.round(x * 100) + '% from left, ' + Math.round(y * 100) + '% from top.';
 }
 
 pick.addEventListener('click', event => {
@@ -115,7 +121,8 @@ pick.addEventListener('keydown', event => {
     if (!step) return;
     event.preventDefault();
     const clamp = value => Math.min(1, Math.max(0, value));
-    select(clamp((point?.x ?? .5) + step[0] * .01), clamp((point?.y ?? .5) + step[1] * .01));
+    const increment = event.shiftKey ? .002 : .01;
+    select(clamp((point?.x ?? .5) + step[0] * increment), clamp((point?.y ?? .5) + step[1] * increment));
 });
 
 confirm.addEventListener('click', async () => {

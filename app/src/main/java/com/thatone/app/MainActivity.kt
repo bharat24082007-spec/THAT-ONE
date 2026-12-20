@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -20,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,19 +34,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,17 +64,26 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,11 +101,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            MaterialTheme(colorScheme = ThatOneColors) {
+            ThatOneTheme {
                 WorkspaceScreen(model)
             }
         }
@@ -109,12 +117,12 @@ class MainActivity : ComponentActivity() {
         var pendingCamera by rememberSaveable { mutableStateOf<Page?>(null) }
         var permissionDenied by rememberSaveable { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
-        var confirmShare by remember { mutableStateOf(false) }
+        var confirmShare by rememberSaveable { mutableStateOf(false) }
         var linkCopied by remember(workspace.shareLink) { mutableStateOf(false) }
-        val loopbackEnabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val loopbackEnabled = BuildConfig.REHEARSAL
         val remoteEnabled = SenderAuth.configured
         val sharingEnabled = loopbackEnabled || remoteEnabled
-        var localShare by remember { mutableStateOf(!remoteEnabled) }
+        var localShare by rememberSaveable { mutableStateOf(!remoteEnabled) }
         val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             if (it.resultCode == RESULT_OK) it.data?.let(model::finishSignIn)
         }
@@ -125,12 +133,12 @@ class MainActivity : ComponentActivity() {
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    model.cameraError("Couldn’t open sender sign-in. Check the staging connection.")
+                    model.cameraError("Couldn’t open sender sign-in. Check your connection and try again.")
                 }
             }
         }
         if (sharingEnabled && (workspace.shareOpen || workspace.sharePendingDeletion)) {
-            LaunchedEffect(model) {
+            LaunchedEffect(model, workspace.shareRemote) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     while (true) {
                         model.refreshShare()
@@ -139,45 +147,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (confirmShare) {
-            var setupKey by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { confirmShare = false },
-                title = { Text("Share this photo?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Anyone with the link who can reach the staging service can view or copy this photo " +
-                            "and send one point. The link expires in 10 minutes. You can revoke it at any time.")
-                        if (localShare) {
-                            OutlinedTextField(setupKey, { setupKey = it }, singleLine = true,
-                                label = { Text("Private setup key") }, visualTransformation = PasswordVisualTransformation())
-                        } else if (workspace.senderSignedIn) {
-                            TextButton(onClick = model::signOut, enabled = !workspace.loading) { Text("Sign out on this phone") }
-                        }
-                        if (loopbackEnabled && remoteEnabled) {
-                            TextButton(onClick = { localShare = !localShare }) {
-                                Text(if (localShare) "Use HTTPS staging" else "Use USB development service")
-                            }
-                        }
-                        if (!localShare && workspace.error != null) Text(checkNotNull(workspace.error))
-                    }
-                },
-                confirmButton = { TextButton(onClick = {
-                    if (!localShare && !workspace.senderSignedIn) signIn()
-                    else {
-                        confirmShare = false
-                        if (localShare) model.shareReference(setupKey) else model.shareRemoteReference()
-                    }
-                }, enabled = !workspace.loading && (!localShare || setupKey.isNotBlank())) {
-                    Text(if (!localShare && !workspace.senderSignedIn) "Sign in to share" else "Share photo")
-                } },
-                dismissButton = { TextButton(onClick = { confirmShare = false }) { Text("Cancel") } },
-            )
-        }
         if (confirmDelete) AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete saved photo?") },
-            text = { Text("This clears the photo and point and revokes any private link when the service is reachable.") },
+            text = { Text("This removes the saved photo and point. Any shared link will be turned off when the service can be reached.") },
             confirmButton = { TextButton(onClick = {
                 confirmDelete = false
                 model.deleteReference()
@@ -203,143 +176,206 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        BackHandler(workspace.page != Page.Home, onBack = model::back)
+        BackHandler(confirmShare || workspace.page == Page.Capture || workspace.page == Page.Locate) {
+            if (confirmShare) {
+                confirmShare = false
+                model.clearError()
+            } else model.back()
+        }
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Wordmark()
-                    if (workspace.page == Page.Capture || workspace.page == Page.Locate) {
-                        TextButton(onClick = {
-                            permissionDenied = false
-                            model.back()
-                        }, enabled = !workspace.loading) { Text("Back") }
-                    } else if (workspace.page == Page.Select || workspace.restoreFailed && !workspace.loading) {
-                        TextButton(onClick = { confirmDelete = true }, enabled = !workspace.loading) {
-                            Text("Delete photo")
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 1000.dp).fillMaxSize().padding(horizontal = 20.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Wordmark()
+                        if (confirmShare) {
+                            TextButton(onClick = { confirmShare = false; model.clearError() }) { Text("Back") }
+                        } else if (workspace.page == Page.Capture || workspace.page == Page.Locate) {
+                            TextButton(onClick = {
+                                permissionDenied = false
+                                model.back()
+                            }, enabled = !workspace.loading) { Text("Back") }
+                        } else if (workspace.page == Page.Select || workspace.restoreFailed && !workspace.loading) {
+                            TextButton(onClick = { confirmDelete = true }, enabled = !workspace.loading) {
+                                Text("Delete photo")
+                            }
                         }
                     }
-                }
 
-                if (permissionDenied) {
-                    Text("Camera permission is needed to take a photo or locate a point.")
-                    if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
-                        TextButton(onClick = {
-                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ("package:" + packageName).toUri()))
-                        }) { Text("Open settings") }
-                    }
-                }
-
-                if (workspace.page == Page.Home && workspace.shareStatus != null) {
-                    Text(checkNotNull(workspace.shareStatus), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (workspace.shareRemote && !workspace.senderSignedIn && workspace.sharePendingDeletion && remoteEnabled) {
-                        TextButton(onClick = signIn) { Text("Sign in") }
-                    }
-                }
-                key(workspace.page) {
-                    when (workspace.page) {
-                        Page.Home -> Home(
-                            workspace.loading,
-                            workspace.restoreFailed,
-                            workspace.error,
-                            capture = { openCamera(Page.Capture) },
-                            importPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        )
-                        Page.Capture, Page.Locate -> {
-                            val locate = workspace.page == Page.Locate
-                            Text(
-                                if (locate) "Find the point" else "Frame the scene",
-                                style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.padding(bottom = 12.dp),
-                            )
-                            LiveCamera(
-                                reference = workspace.reference.takeIf { locate },
-                                selected = workspace.selection.takeIf { locate },
-                                error = workspace.error,
-                                saving = workspace.loading,
-                                onCaptured = model::captured,
-                                onError = model::cameraError,
-                                onRetry = { model.clearError() },
-                                modifier = Modifier.weight(1f).fillMaxWidth()
-                                    .padding(bottom = 16.dp).clip(RoundedCornerShape(22.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .24f))
+                    val notices: @Composable () -> Unit = {
+                        if (permissionDenied) {
+                            StatusCard("Allow camera access to take a photo or find a point.", error = true)
+                            if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                                TextButton(onClick = {
+                                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ("package:" + packageName).toUri()))
+                                }) { Text("Open settings") }
+                            }
                         }
-                        Page.Select -> {
-                            Text(if (workspace.pointReceived) "Point received" else "Reference photo",
-                                style = MaterialTheme.typography.headlineMedium)
-                            Text(
-                                when {
-                                    workspace.pointReceived -> "Open the camera and aim at the original scene."
-                                    workspace.shareOpen -> "The recipient can tap a detail in the photo."
-                                    sharingEnabled -> "Share the photo or tap a detail yourself."
-                                    else -> "Tap a detail in the photo."
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+
+                        if (workspace.page == Page.Home && workspace.shareStatus != null) {
+                            StatusCard(checkNotNull(workspace.shareStatus))
+                            if (workspace.shareRemote && !workspace.senderSignedIn && workspace.sharePendingDeletion && remoteEnabled) {
+                                TextButton(onClick = signIn) { Text("Sign in") }
+                            }
+                        }
+                    }
+                    key(workspace.page) {
+                        when (workspace.page) {
+                            Page.Home -> Home(
+                                workspace.loading,
+                                workspace.restoreFailed,
+                                workspace.error,
+                                notices,
+                                capture = { openCamera(Page.Capture) },
+                                importPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                             )
-                            ReferencePhoto(checkNotNull(workspace.reference),
-                                workspace.selection.takeUnless { workspace.shareOpen && !workspace.pointReceived },
-                                model::select, Modifier.weight(1f))
-                            if (!workspace.pointReceived || workspace.sharePendingDeletion) workspace.shareStatus?.let {
-                                Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Page.Capture, Page.Locate -> {
+                                val locate = workspace.page == Page.Locate
+                                LiveCamera(
+                                    reference = workspace.reference.takeIf { locate },
+                                    selected = workspace.selection.takeIf { locate },
+                                    error = workspace.error,
+                                    saving = workspace.loading,
+                                    onCaptured = model::captured,
+                                    onError = model::cameraError,
+                                    onRetry = { model.clearError() },
+                                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+                                )
                             }
-                            if (workspace.shareRemote && !workspace.pointReceived) workspace.shareExpiresAt?.let {
-                                val expiry = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(it)
-                                Text("Link expires at $expiry", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            workspace.uploadProgress?.let { progress ->
-                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                                Text(if (progress >= 1f) "Waiting for the service…" else "Uploading photo…")
-                                TextButton(onClick = model::cancelUpload) { Text("Cancel upload") }
-                            }
-                            if (workspace.error != null) CameraNotice(checkNotNull(workspace.error))
-                            if (sharingEnabled) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (!workspace.pointReceived || workspace.sharePendingDeletion &&
-                                        workspace.shareRemote && !workspace.senderSignedIn) OutlinedButton(
-                                        onClick = {
-                                            val link = workspace.shareLink
-                                            if (workspace.shareRemote && !workspace.senderSignedIn) signIn()
-                                            else if (link != null && workspace.shareRemote) {
-                                                val send = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, link)
-                                                }
-                                                startActivity(Intent.createChooser(send, "Share photo link"))
-                                            } else if (link != null) {
-                                                val clip = ClipData.newPlainText("THAT ONE link", link)
-                                                clip.description.extras = android.os.PersistableBundle().apply {
-                                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                                }
-                                                getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                                                linkCopied = true
-                                            } else if (workspace.shareOpen) {
-                                                if (workspace.shareRemote) model.shareRemoteReference() else model.shareReference("")
+                            Page.Select -> {
+                                val bitmap = checkNotNull(workspace.reference)
+                                if (confirmShare) {
+                                    PhotoLayout("Share this photo?",
+                                        "Anyone with the link who can reach the service can view or copy this photo and send one point.",
+                                        bitmap) {
+                                        var setupKey by remember { mutableStateOf("") }
+                                        StatusCard("The link expires after 10 minutes. You can turn it off sooner.")
+                                        if (localShare) {
+                                            OutlinedTextField(setupKey, { setupKey = it }, singleLine = true,
+                                                label = { Text("Private setup key") }, visualTransformation = PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth())
+                                        } else if (workspace.senderSignedIn) {
+                                            TextButton(onClick = model::signOut, enabled = !workspace.loading) { Text("Sign out") }
+                                        } else {
+                                            Text("Sign in to share. The person opening the link can choose a point without an account.")
+                                        }
+                                        if (loopbackEnabled && remoteEnabled) {
+                                            TextButton(onClick = { localShare = !localShare }) {
+                                                Text(if (localShare) "Use HTTPS rehearsal" else "Use USB rehearsal")
                                             }
-                                            else confirmShare = true
-                                        },
-                                        enabled = !workspace.loading && (!workspace.sharePendingDeletion ||
-                                            workspace.shareRemote && !workspace.senderSignedIn && remoteEnabled),
-                                        modifier = Modifier.weight(1f),
-                                    ) { Text(if (workspace.shareRemote && !workspace.senderSignedIn) "Sign in"
-                                    else if (workspace.shareLink != null) {
-                                        if (workspace.shareRemote) "Share link" else if (linkCopied) "Link copied" else "Copy link"
-                                    } else if (workspace.shareOpen) "Retry link" else "Share") }
-                                    if (workspace.shareOpen) {
-                                        TextButton(onClick = model::revokeShare, enabled = !workspace.loading) { Text("Revoke link") }
+                                        }
+                                        workspace.error?.let { StatusCard(it, error = true) }
+                                        ActionButton(
+                                            if (!localShare && !workspace.senderSignedIn) "Sign in to share" else "Share photo",
+                                            {
+                                                if (!localShare && !workspace.senderSignedIn) signIn()
+                                                else {
+                                                    confirmShare = false
+                                                    if (localShare) model.shareReference(setupKey) else model.shareRemoteReference()
+                                                }
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            !workspace.loading && (!localShare || setupKey.isNotBlank()),
+                                        )
+                                    }
+                                } else {
+                                    val waiting = workspace.shareOpen && !workspace.pointSubmitted
+                                    val title = when {
+                                        workspace.pointReceived -> "Point received"
+                                        workspace.pointSubmitted -> "Try a different point"
+                                        waiting && workspace.shareLink == null -> "Creating your link"
+                                        waiting -> "Waiting for a point"
+                                        workspace.selection != null -> "Point selected"
+                                        else -> "Choose a detail"
+                                    }
+                                    val description = when {
+                                        workspace.pointReceived || workspace.selection != null && !workspace.shareOpen ->
+                                            "Aim the camera at the original scene to find this point."
+                                        workspace.pointSubmitted -> "Turn off this link to choose a new detail or share again."
+                                        waiting && workspace.shareLink == null -> "You can share the photo when the link is ready."
+                                        waiting -> "Send the link so someone can tap a detail in this photo."
+                                        sharingEnabled -> "Share this photo or tap a distinctive detail yourself."
+                                        else -> "Tap a distinctive detail in the photo, then find it with your camera."
+                                    }
+                                    PhotoLayout(title, description, bitmap,
+                                        workspace.selection.takeUnless { workspace.shareOpen && !workspace.pointReceived },
+                                        if (!workspace.shareOpen && !workspace.loading) model::select else null) {
+                                        notices()
+                                        workspace.shareStatus?.takeIf {
+                                            it != "Waiting for a point…" && it != "Point received."
+                                        }?.let { StatusCard(it) }
+                                        if (waiting) workspace.shareExpiresAt?.let {
+                                            val expiry = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(it)
+                                            Text("Link expires at $expiry", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        workspace.uploadProgress?.let { progress ->
+                                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                            Text(if (progress >= 1f) "Creating link…" else "Uploading photo…")
+                                            TextButton(onClick = model::cancelUpload) { Text("Cancel upload") }
+                                        }
+                                        workspace.error?.let { StatusCard(it, error = true) }
+                                        val canFind = workspace.selection != null && !workspace.loading && workspace.error == null &&
+                                            (!workspace.shareOpen || workspace.pointReceived)
+                                        if (canFind) {
+                                            ActionButton("Find point", { openCamera(Page.Locate) }, Modifier.fillMaxWidth())
+                                        }
+                                        val needsSignIn = workspace.shareRemote && !workspace.senderSignedIn
+                                        if (sharingEnabled && (!workspace.pointSubmitted || workspace.sharePendingDeletion) &&
+                                            (!workspace.sharePendingDeletion || needsSignIn) && workspace.uploadProgress == null) {
+                                            val link = workspace.shareLink
+                                            val label = when {
+                                                needsSignIn -> "Sign in"
+                                                link != null && workspace.shareRemote -> "Share link"
+                                                link != null && linkCopied -> "Link copied"
+                                                link != null -> "Copy link"
+                                                workspace.shareOpen -> "Retry link"
+                                                else -> "Share photo"
+                                            }
+                                            val shareAction: () -> Unit = {
+                                                when {
+                                                    needsSignIn -> signIn()
+                                                    link != null && workspace.shareRemote -> {
+                                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(Intent.EXTRA_TEXT, link)
+                                                        }
+                                                        startActivity(Intent.createChooser(send, "Share photo link"))
+                                                    }
+                                                    link != null -> {
+                                                        val clip = ClipData.newPlainText("THAT ONE link", link)
+                                                        clip.description.extras = android.os.PersistableBundle().apply {
+                                                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                                        }
+                                                        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                                                        linkCopied = true
+                                                    }
+                                                    workspace.shareOpen -> {
+                                                        if (workspace.shareRemote) model.shareRemoteReference() else model.shareReference("")
+                                                    }
+                                                    else -> {
+                                                        model.clearError()
+                                                        confirmShare = true
+                                                    }
+                                                }
+                                            }
+                                            if (canFind) {
+                                                OutlinedButton(shareAction, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                                    enabled = !workspace.loading) { Text(label) }
+                                            } else {
+                                                ActionButton(label, shareAction, Modifier.fillMaxWidth(), enabled = !workspace.loading)
+                                            }
+                                        }
+                                        if (workspace.shareOpen && workspace.uploadProgress == null) {
+                                            TextButton(onClick = model::revokeShare, enabled = !workspace.loading,
+                                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Turn off link") }
+                                        }
                                     }
                                 }
                             }
-                            Button(
-                                onClick = { openCamera(Page.Locate) },
-                                enabled = workspace.selection != null && !workspace.loading && workspace.error == null &&
-                                    (!workspace.shareOpen || workspace.pointReceived),
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).heightIn(min = 50.dp),
-                            ) { Text("Find") }
                         }
                     }
                 }
@@ -348,99 +384,132 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val ThatOneColors = darkColorScheme(
-    primary = Color(0xFFDEF78A),
-    onPrimary = Color(0xFF222B09),
-    surface = Color(0xFF121510),
-    onSurface = Color(0xFFF5F7EB),
-    surfaceVariant = Color(0xFF21271A),
-    onSurfaceVariant = Color(0xFFBBC4AC),
-    outline = Color(0xFF818C73),
-    error = Color(0xFFFFB7A9),
-)
-
 @Composable
-private fun Wordmark() {
-    val accent = MaterialTheme.colorScheme.primary
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Canvas(Modifier.size(22.dp)) { drawReticle(center, size.minDimension * 0.38f, accent) }
-        Text("THAT ONE", fontSize = 15.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
+private fun Home(
+    loading: Boolean, restoreFailed: Boolean, error: String?, notices: @Composable () -> Unit,
+    capture: () -> Unit, importPhoto: () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 580.dp
+        val imageHeight = if (wide) (maxHeight - 40.dp).coerceIn(150.dp, 420.dp)
+            else (maxHeight * .41f).coerceIn(150.dp, 320.dp)
+        val heading: @Composable () -> Unit = {
+            ScreenHeading("Show me exactly where.",
+                "Take a photo, share it for someone to point, then find that spot with your camera.", hero = true)
+        }
+        val photograph: @Composable (Modifier) -> Unit = {
+            Image(painterResource(R.drawable.onboarding_photo), null,
+                it.height(imageHeight).clip(RoundedCornerShape(19.dp)), contentScale = ContentScale.Crop)
+        }
+        val actions: @Composable () -> Unit = {
+            notices()
+            error?.let { StatusCard(it, error = true) }
+            ActionButton("Take a photo", capture, Modifier.fillMaxWidth(), !loading && !restoreFailed)
+            OutlinedButton(importPhoto, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !loading && !restoreFailed) {
+                Text(if (loading) "Opening photo…" else "Choose a photo")
+            }
+        }
+        val scroll = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 22.dp)
+        if (wide) {
+            Row(scroll, horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    heading()
+                    actions()
+                }
+                photograph(Modifier.weight(1.1f))
+            }
+        } else {
+            Column(scroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                heading()
+                photograph(Modifier.fillMaxWidth())
+                actions()
+            }
+        }
     }
 }
 
 @Composable
-private fun Home(loading: Boolean, restoreFailed: Boolean, error: String?, capture: () -> Unit, importPhoto: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            "Point from\nanywhere.",
-            fontSize = 52.sp,
-            lineHeight = 52.sp,
-            letterSpacing = (-2).sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            "Choose a detail in a photo, then find it again through your camera.",
-            color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Canvas(
-            Modifier.fillMaxWidth().height(186.dp).clip(RoundedCornerShape(22.dp))
-                .background(colors.surfaceVariant),
-        ) {
-            val unit = 26.dp.toPx()
-            for (x in 1..(size.width / unit).toInt()) {
-                for (y in 1..(size.height / unit).toInt()) {
-                    drawCircle(colors.onSurfaceVariant.copy(alpha = 0.25f), 1.dp.toPx(), Offset(x * unit, y * unit))
+private fun PhotoLayout(
+    title: String, description: String, bitmap: Bitmap, selection: UnitPoint? = null,
+    select: ((UnitPoint) -> Unit)? = null, actions: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 580.dp) {
+            Row(Modifier.fillMaxSize().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ReferencePhoto(bitmap, selection, select, Modifier.weight(1.25f).fillMaxSize())
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ScreenHeading(title, description)
+                    actions()
                 }
             }
-            drawCircle(colors.primary.copy(alpha = 0.14f), 60.dp.toPx(), style = Stroke(1.dp.toPx()))
-            drawCircle(colors.primary.copy(alpha = 0.24f), 44.dp.toPx(), style = Stroke(1.dp.toPx()))
-            drawReticle(center, 26.dp.toPx(), colors.primary)
-        }
-        Spacer(Modifier.height(2.dp))
-        if (error != null) Text(error, color = colors.error)
-        Button(capture, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
-            Text("Capture")
-        }
-        OutlinedButton(importPhoto, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !loading && !restoreFailed) {
-            Text(if (loading) "Opening photo…" else "Import photo")
+        } else {
+            val photoHeight = (maxHeight * .43f).coerceIn(144.dp, 430.dp)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScreenHeading(title, description)
+                ReferencePhoto(bitmap, selection, select, Modifier.fillMaxWidth().height(photoHeight))
+                actions()
+            }
         }
     }
 }
 
 @Composable
-private fun ReferencePhoto(bitmap: Bitmap, selection: UnitPoint?, select: (UnitPoint) -> Unit, modifier: Modifier) {
-    val accent = MaterialTheme.colorScheme.primary
-    BoxWithConstraints(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
+private fun ReferencePhoto(bitmap: Bitmap, selection: UnitPoint?, select: ((UnitPoint) -> Unit)?, modifier: Modifier) {
+    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(17.dp)).background(PhotoMat),
+        contentAlignment = Alignment.Center) {
         val aspect = bitmap.width.toFloat() / bitmap.height
         val width = minOf(maxWidth, maxHeight * aspect)
         val height = width / aspect
-        Box(
-            Modifier.size(width, height).testTag("reference-photo")
-                .semantics {
-                    customActions = listOf(
-                        CustomAccessibilityAction("Select center") { select(UnitPoint(0.5, 0.5)); true },
-                    )
+        val center = UnitPoint(.5, .5)
+        val origin = selection ?: center
+        val move = { dx: Double, dy: Double ->
+            checkNotNull(select)(UnitPoint((origin.x + dx).coerceIn(0.0, 1.0), (origin.y + dy).coerceIn(0.0, 1.0)))
+            true
+        }
+        val input = if (select == null) Modifier else Modifier
+            .onKeyEvent {
+                if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (it.key) {
+                    Key.Enter, Key.DirectionCenter, Key.Spacebar -> { select(selection ?: center); true }
+                    Key.DirectionLeft -> move(-.04, 0.0)
+                    Key.DirectionRight -> move(.04, 0.0)
+                    Key.DirectionUp -> move(0.0, -.04)
+                    Key.DirectionDown -> move(0.0, .04)
+                    else -> false
                 }
-                .pointerInput(bitmap) {
-                    detectTapGestures { tap ->
-                        if (size.width > 0 && size.height > 0) {
-                            select(UnitPoint(tap.x.toDouble() / size.width, tap.y.toDouble() / size.height))
-                        }
+            }
+            .focusable()
+            .pointerInput(bitmap, select) {
+                detectTapGestures { tap ->
+                    if (size.width > 0 && size.height > 0) {
+                        select(UnitPoint(tap.x.toDouble() / size.width, tap.y.toDouble() / size.height))
                     }
-                },
-        ) {
-            Image(bitmap.asImageBitmap(), "Reference photo", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                }
+            }
+        Box(Modifier.size(width, height).testTag("reference-photo").then(input).semantics {
+            contentDescription = if (select != null) "Reference photo. Choose a point." else "Reference photo"
+            selection?.let {
+                val x = (it.x * 100).roundToInt()
+                val y = (it.y * 100).roundToInt()
+                stateDescription = "Point $x percent from left, $y percent from top"
+            }
+            if (select != null) {
+                onClick("Select center") { select(center); true }
+                customActions = listOf(
+                    CustomAccessibilityAction("Move point left") { move(-.04, 0.0) },
+                    CustomAccessibilityAction("Move point right") { move(.04, 0.0) },
+                    CustomAccessibilityAction("Move point up") { move(0.0, -.04) },
+                    CustomAccessibilityAction("Move point down") { move(0.0, .04) },
+                )
+            }
+        }) {
+            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
             if (selection != null) Canvas(Modifier.fillMaxSize()) {
                 val position = Offset((selection.x * size.width).toFloat(), (selection.y * size.height).toFloat())
-                drawReticle(position, 18.dp.toPx(), accent)
+                drawReticle(position, 17.dp.toPx(), MarkerColor)
             }
         }
     }
@@ -457,35 +526,28 @@ internal fun DrawScope.drawReticle(point: Offset, radius: Float, color: Color) {
 internal fun TrackingBadge(state: TrackingState) {
     val colors = MaterialTheme.colorScheme
     val title = when (state) {
-        TrackingState.Searching -> "Searching"
-        TrackingState.Matched -> "Visual match found"
-        TrackingState.Uncertain -> "Checking match"
-        TrackingState.Ambiguous -> "Ambiguous match"
-        TrackingState.Lost -> "Target lost"
+        TrackingState.Searching -> "Looking for the point"
+        TrackingState.Matched -> "Point found"
+        TrackingState.Uncertain -> "Hold steady"
+        TrackingState.Ambiguous -> "Show more of the scene"
+        TrackingState.Lost -> "Point out of view"
     }
     val description = when (state) {
-        TrackingState.Searching -> "Aim at the reference scene"
-        TrackingState.Matched -> "Selected point located"
-        TrackingState.Uncertain -> "Hold steady and include more detail"
-        TrackingState.Ambiguous -> "Include more of the original surroundings"
-        TrackingState.Lost -> "Return to the reference scene"
+        TrackingState.Searching -> "Aim at the scene in your photo."
+        TrackingState.Matched -> "The ring marks the selected detail."
+        TrackingState.Uncertain -> "Keep nearby details in view."
+        TrackingState.Ambiguous -> "Back up to include the original surroundings."
+        TrackingState.Lost -> "Aim back at the scene in your photo."
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (state == TrackingState.Matched) colors.primaryContainer else colors.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text(title, color = if (state == TrackingState.Matched) colors.primary else colors.onSurface,
+            Text(title, color = if (state == TrackingState.Matched) colors.onPrimaryContainer else colors.onSurface,
                 fontWeight = FontWeight.Bold)
             Text(description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-    }
-}
-
-@Composable
-internal fun CameraNotice(message: String) {
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-        Text(message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
     }
 }

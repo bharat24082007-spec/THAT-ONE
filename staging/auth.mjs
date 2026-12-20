@@ -10,7 +10,7 @@ export function httpsUrl(value) {
 
 export function senderAuthenticator({ issuer, jwksUrl, audience, clientId, allowedSenders }) {
     httpsUrl(issuer);
-    if (!audience || !clientId || !allowedSenders.size) throw new Error('Sender policy is required');
+    if (!audience || !clientId || !(allowedSenders instanceof Set)) throw new Error('Sender policy is required');
     const jwks = createRemoteJWKSet(httpsUrl(jwksUrl), { timeoutDuration: 3000 });
     return async header => {
         const token = header?.match(/^Bearer ([\w.-]{1,4096})$/)?.[1];

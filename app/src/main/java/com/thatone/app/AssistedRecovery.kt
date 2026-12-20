@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,9 +51,9 @@ internal fun AssistedRecovery(
     Surface(modifier, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(if (compact) 8.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
-            Text("Compare with photo", style = MaterialTheme.typography.titleMedium)
-            Text(if (compact) "Line up the live view. Rings mark the saved photo only."
-                else "Use the surroundings to line up the live view. The ring marks the saved photo only.",
+            ScreenHeading("Compare photos", "")
+            Text(if (compact) "Use the saved detail to line up the camera view."
+                else "Use the saved detail and its surroundings to line up the camera view.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (cameraError != null) {
                 Text(cameraError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -65,7 +64,7 @@ internal fun AssistedRecovery(
                 ReferenceTile(bitmap, selected, detailRegion(bitmap.width, bitmap.height, selected),
                     "Selected detail", compact, Modifier.weight(1f))
             }
-            Button(onAutomatic, Modifier.fillMaxWidth()) { Text("Try automatic") }
+            ActionButton("Try automatic", onAutomatic, Modifier.fillMaxWidth())
         }
     }
 }
@@ -94,7 +93,7 @@ private fun ReferenceTile(
                 dstOffset = IntOffset(left, top), dstSize = IntSize(width, height))
             val point = region.localPoint(selected, bitmap.width, bitmap.height)
             drawReticle(Offset((left + point.x * width).toFloat(), (top + point.y * height).toFloat()),
-                (if (compact) 6.dp else 9.dp).toPx(), colors.primary)
+                (if (compact) 6.dp else 9.dp).toPx(), MarkerColor)
         }
         Text(label, style = MaterialTheme.typography.labelMedium)
     }

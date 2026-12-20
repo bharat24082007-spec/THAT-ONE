@@ -1,19 +1,21 @@
 # Private point exchange
 
-Run the debug APK, Node.js 22.15 or newer, and ADB on a trusted workstation. Use an emulator or a phone authorized for USB debugging. The exchange server binds only to `127.0.0.1:8347`. This setup uses the workstation's Chrome or a browser on the same USB-connected test device. A second workstation or a remote internet browser cannot use the loopback link.
+Use Node.js 22.15 or newer, ADB, and an opt-in rehearsal APK on a trusted workstation. Use an emulator or a phone authorized for USB debugging. The exchange server binds only to `127.0.0.1:8347`. This setup uses the workstation's Chrome or a browser on the same USB-connected test device. A second workstation or a remote internet browser cannot use the loopback link.
 
 ```powershell
 node exchange/start.mjs
-# In a separate terminal, install the debug APK and forward the USB connection.
+# In a separate terminal, build and install the isolated rehearsal APK.
+.\gradlew.bat :app:assembleDebug '-PthatOneRehearsal=true' '-PthatOneIsolatedDebug=true'
+adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s <device> reverse tcp:8347 tcp:8347
 ```
 
-1. In Android, use **Capture** or **Import photo**. Use a synthetic or explicitly authorized photo.
-2. Choose **Share**. Read the consent text, enter the setup key shown in the server terminal, and confirm **Share photo**. The setup key authorizes creation only and is distinct from both link capabilities.
-3. Use **Copy link**. Paste the link into a browser on the same test device. For desktop testing, transfer only the recipient link to the workstation clipboard using the authorized device tooling. For an emulator test operated by one person, that person can privately inspect the `link` field of the debug-only `no_backup/reference-share` record via `adb shell run-as com.thatone.app`. The same record contains the sender capability. Keep it off logs and shared screens.
+1. In Android, use **Take a photo** or **Choose a photo**. Use a synthetic or explicitly authorized photo.
+2. Choose **Share photo**. Read the consent text, enter the setup key shown in the server terminal, and confirm **Share photo**. The setup key authorizes creation only and is distinct from both link capabilities.
+3. Use **Copy link**. Paste the link into a browser on the same test device. For desktop testing, transfer only the recipient link to the workstation clipboard using the authorized device tooling. For an emulator test operated by one person, that person can privately inspect the `link` field of the debug-only `no_backup/reference-share` record via `adb shell run-as com.thatone.app.rehearsal`. The same record contains the sender capability. Keep it off logs and shared screens.
 4. Tap the photo, adjust the point if needed, and choose **Confirm point**. Android checks for the result while the reference screen is open. An unsuitable point shows guidance on Android. Revoke its link and start another to receive a replacement point.
-5. Tap **Find**. The marker depends on fresh rear-camera analysis and the vision gate. If the camera needs more evidence, **Compare photo** shows the saved photo and a close-up alongside the live preview. Successful exchange establishes that the point reached the intended reference image.
-6. Use **Revoke link** or **Delete photo** to remove access. If the service is unreachable Android keeps the revoke request pending and retries while the app is open. The server expires the link independently after 10 minutes. Shut the service down and use `adb -s <device> reverse --remove tcp:8347` after testing.
+5. Tap **Find point**. The marker depends on fresh rear-camera analysis and the vision gate. If the camera needs more evidence, **Compare photo** shows the saved photo and a close-up alongside the live preview. Successful exchange establishes that the point reached the intended reference image.
+6. Use **Turn off link** or **Delete photo** to remove access. If the service is unreachable Android keeps the revoke request pending and retries while the app is open. The server expires the link independently after 10 minutes. Shut the service down and use `adb -s <device> reverse --remove tcp:8347` after testing.
 
 ## Transport and lifecycle
 
@@ -23,7 +25,7 @@ The canonical photo is the Android bitmap encoded as PNG. The server rejects ove
 
 The browser receives the viewer capability via a fragment and removes it from the address bar once the page loads. Reopen the original link after a reload. The sender capability is stored separately from the local photo in the app-private no-backup directory and is never embedded in the recipient URL. The service stores capability hashes and uses a separate key for viewer links. The HTML sets no-store, no-referrer and a restrictive content security policy, and loads no third-party resources. Diagnostic rows contain no link, image data, coordinates or identifiers. Someone who can already see the photo can still take a screenshot or copy it before revocation.
 
-The debug network configuration allows cleartext to loopback for this mode. The service's startup terminal shows its ephemeral setup key for the operator. The separate HTTPS service uses authenticated sender sessions and its own storage and network configuration. [Private HTTPS staging](STAGING.md) · [Android network security config](https://developer.android.com/privacy-and-security/security-config)
+The opt-in rehearsal network configuration allows cleartext to loopback for this mode. The service's startup terminal shows its ephemeral setup key for the operator. The separate HTTPS service uses authenticated sender sessions and its own storage and network configuration. [Private HTTPS staging](STAGING.md) · [Android network security config](https://developer.android.com/privacy-and-security/security-config)
 
 ## Checks
 

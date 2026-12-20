@@ -24,16 +24,22 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,7 +50,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
@@ -255,41 +260,56 @@ internal fun LiveCamera(
     }
 
     BoxWithConstraints(modifier) {
-        AndroidView({ view }, Modifier.fillMaxSize().semantics { contentDescription = "Live camera preview" })
+        val wide = maxWidth >= 580.dp
         val point = display.point?.takeIf { !assisted && error == null && matcherError == null }
-        if (point != null) {
-            val markerColor = MaterialTheme.colorScheme.primary
-            Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Selected point marker" }) {
-                val center = Offset((point.x * size.width).toFloat(), (point.y * size.height).toFloat())
-                drawReticle(center, 22.dp.toPx(), markerColor)
+        val preview: @Composable (Modifier) -> Unit = { bounds ->
+            Box(bounds.clip(RoundedCornerShape(17.dp)).background(PhotoMat)) {
+                AndroidView({ view }, Modifier.fillMaxSize().semantics { contentDescription = "Live camera preview" })
+                if (point != null) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val center = Offset((point.x * size.width).toFloat(), (point.y * size.height).toFloat())
+                        drawReticle(center, 22.dp.toPx(), MarkerColor)
+                    }
+                }
             }
         }
-        if (tracking && assisted) {
-            val compact = maxHeight < 285.dp
-            AssistedRecovery(checkNotNull(reference), checkNotNull(selected), { comparePhoto(false) },
-                Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                    .widthIn(max = if (compact) 320.dp else 410.dp).fillMaxWidth(),
-                cameraError = error, compact = compact)
-        } else Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (tracking && error == null) {
-                val failure = matcherError
-                if (failure == null) TrackingBadge(display.state) else CameraNotice(failure)
+        val controls: @Composable (Modifier) -> Unit = { bounds ->
+            Column(bounds.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (tracking && assisted) {
+                    AssistedRecovery(checkNotNull(reference), checkNotNull(selected), { comparePhoto(false) },
+                        cameraError = error, compact = true)
+                } else if (tracking) {
+                    ScreenHeading("Find the point", "")
+                    val failure = error ?: matcherError
+                    if (failure == null) TrackingBadge(display.state) else StatusCard(failure, error = true)
+                    if (display.state != TrackingState.Matched || failure != null) {
+                        OutlinedButton(onClick = { comparePhoto(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Compare photo")
+                        }
+                    }
+                } else {
+                    ScreenHeading("Frame the scene", "")
+                    if (error != null) StatusCard(error, error = true)
+                    ActionButton(
+                        if (saving) "Saving photo…" else "Take photo",
+                        { onRetry(); takePhoto?.invoke() },
+                        Modifier.fillMaxWidth(),
+                        enabled = takePhoto != null && !saving,
+                    )
+                }
             }
-            if (error != null) CameraNotice(error)
-            if (tracking && (display.state != TrackingState.Matched || error != null)) {
-                FilledTonalButton(onClick = { comparePhoto(true) }) { Text("Compare photo") }
+        }
+        if (wide) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                preview(Modifier.weight(1.6f).fillMaxHeight())
+                controls(Modifier.weight(1f).fillMaxHeight())
             }
-            if (!tracking) Button(
-                onClick = {
-                    onRetry()
-                    takePhoto?.invoke()
-                },
-                enabled = takePhoto != null && !saving,
-            ) { Text(if (saving) "Saving photo…" else "Take photo") }
+        } else {
+            val controlsHeight = (maxHeight * .38f).coerceAtMost(266.dp)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                preview(Modifier.weight(1f).fillMaxWidth())
+                controls(Modifier.fillMaxWidth().height(controlsHeight))
+            }
         }
     }
 }

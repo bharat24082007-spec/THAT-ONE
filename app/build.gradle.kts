@@ -9,16 +9,36 @@ val oidcClientId = providers.gradleProperty("thatOneOidcClientId").orElse("").ge
 val oidcAudience = providers.gradleProperty("thatOneOidcAudience").orElse("").get()
 val oidcAudienceParameter = providers.gradleProperty("thatOneOidcAudienceParameter").orElse("audience").get()
 val isolatedDebug = providers.gradleProperty("thatOneIsolatedDebug").orNull == "true"
-val appLinkHost = if (stagingOrigin.isEmpty()) "staging.invalid" else {
+val rehearsal = providers.gradleProperty("thatOneRehearsal").orNull == "true"
+val hostName = Regex("[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+")
+val loopback = Regex("(?i)(localhost(?:\\..*)?|.*\\.localhost|127(?:\\..*)?)")
+val appLinkHost = if (stagingOrigin.isEmpty()) {
+    require(listOf(oidcIssuer, oidcClientId, oidcAudience).all { it.isEmpty() })
+    "staging.invalid"
+} else {
     val origin = uri(stagingOrigin)
-    require(origin.scheme == "https" && origin.host != null && origin.rawAuthority == origin.host +
-        (if (origin.port == -1) "" else ":${origin.port}") &&
+    val issuer = uri(oidcIssuer)
+    require(origin.scheme == "https" && origin.host != null && origin.rawUserInfo == null &&
         origin.rawPath.isEmpty() && origin.rawQuery == null && origin.rawFragment == null)
-    require(origin.host == "localhost" || origin.host.matches(Regex("[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+")))
-    require(uri(oidcIssuer).scheme == "https" && oidcClientId.isNotBlank() && oidcAudience.isNotBlank())
+    require(issuer.scheme == "https" && issuer.host != null && issuer.rawUserInfo == null &&
+        issuer.rawQuery == null && issuer.rawFragment == null && oidcClientId.isNotBlank() &&
+        oidcAudience.isNotBlank())
+    if (rehearsal) {
+        require(origin.host == "localhost" && issuer.host == "localhost")
+    } else {
+        require(listOf(origin.host, issuer.host).all { it.matches(hostName) && !it.matches(loopback) })
+        require(origin.port in setOf(-1, 443)) { "Hosted App Links require the standard HTTPS port." }
+    }
     origin.host
 }
 require(oidcAudienceParameter in setOf("audience", "resource"))
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        // A fixture invocation cannot produce a release, even when building multiple variants.
+        if (rehearsal) variant.enable = false
+    }
+}
 
 android {
     namespace = "com.thatone.app"
@@ -27,12 +47,13 @@ android {
         applicationId = "com.thatone.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0-dev"
+        versionCode = 7
+        versionName = "0.6.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["appAuthRedirectScheme"] = "https"
         manifestPlaceholders["thatOneAppLinkHost"] = appLinkHost
         manifestPlaceholders["thatOneFixtureRedirectScheme"] = "that-one-fixture-disabled"
+        buildConfigField("boolean", "REHEARSAL", rehearsal.toString())
         buildConfigField("String", "STAGING_ORIGIN", groovy.json.JsonOutput.toJson(stagingOrigin))
         buildConfigField("String", "OIDC_ISSUER", groovy.json.JsonOutput.toJson(oidcIssuer))
         buildConfigField("String", "OIDC_CLIENT_ID", groovy.json.JsonOutput.toJson(oidcClientId))
@@ -42,6 +63,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    if (rehearsal) {
+        sourceSets.getByName("debug") {
+            manifest.srcFile("src/rehearsal/AndroidManifest.xml")
+            res.directories.add("src/rehearsal/res")
+        }
     }
     buildTypes.getByName("debug") {
         if (isolatedDebug) applicationIdSuffix = ".rehearsal"

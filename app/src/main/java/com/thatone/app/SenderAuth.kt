@@ -31,7 +31,7 @@ internal class SenderAuth(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "sender-auth"))
     private val secrets = ExchangeSecrets("that-one-sender-auth")
     private val mutex = Mutex()
-    private val redirect = if (BuildConfig.DEBUG && Uri.parse(BuildConfig.STAGING_ORIGIN).host == "localhost") {
+    private val redirect = if (BuildConfig.REHEARSAL && Uri.parse(BuildConfig.STAGING_ORIGIN).host == "localhost") {
         Uri.parse("${BuildConfig.APPLICATION_ID}:/oauth/callback")
     } else {
         Uri.parse("${BuildConfig.STAGING_ORIGIN}/oauth/callback")

@@ -1,0 +1,26 @@
+[Unit]
+Description=THAT ONE private pilot
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/that-one
+ConditionPathIsMountPoint=/var/lib/that-one
+
+[Service]
+User=that-one
+Group=that-one
+WorkingDirectory=/opt/that-one/staging
+ExecStart=/usr/bin/node start.mjs /etc/that-one/staging.json
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+ReadWritePaths=/var/lib/that-one
+LimitCORE=0
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

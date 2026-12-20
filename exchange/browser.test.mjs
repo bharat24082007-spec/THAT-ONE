@@ -79,11 +79,46 @@ test('browser retries a dropped confirmation and clears unavailable photos', asy
     await page.goto((await (await revoked.publish()).json()).link);
     await page.getByRole('heading', { name: 'Point it out' }).waitFor();
     await revoked.revoke();
-    await page.getByRole('heading', { name: 'Photo unavailable' }).waitFor();
+    await page.getByRole('heading', { name: 'Link turned off' }).waitFor();
     assert.equal(await page.locator('img').isVisible(), false);
     const expired = share(service);
     const expiredLink = (await (await expired.publish()).json()).link;
     service.advance(600_001);
     await page.goto(expiredLink);
     await page.getByRole('heading', { name: 'Link expired' }).waitFor();
+});
+
+test('narrow dark viewport supports keyboard adjustment, accessible feedback and connection recovery', async t => {
+    const service = await runService(t);
+    const browser = await chromium.launch(browserOptions);
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 570 }, colorScheme: 'dark' });
+    const send = share(service, 280, 400);
+    const { link } = await (await send.publish()).json();
+    let fail = true;
+    await page.route('**/api/shares/*/photo', async route => {
+        if (fail) { fail = false; await route.abort(); }
+        else await route.continue();
+    });
+    await page.goto(link);
+    await page.getByRole('heading', { name: 'Couldn’t open photo' }).waitFor();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByRole('heading', { name: 'Point it out' }).waitFor();
+    await page.locator('html').evaluate(element => { element.style.fontSize = '200%'; });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const pick = page.getByRole('button', { name: 'Choose a point on the photo' });
+    await pick.focus();
+    await pick.press('Enter');
+    await pick.press('Shift+ArrowUp');
+    assert.match(await page.locator('#position').textContent(), /from left.*from top/);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('#confirm').evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    const title = page.getByRole('heading', { name: 'Point sent' });
+    await title.waitFor();
+    assert.equal(await title.evaluate(heading => heading === document.activeElement), true);
+    assert.equal((await (await send.read()).json()).point.y, .498);
+    await page.goto(service.origin);
+    await page.getByRole('heading', { name: 'Photo unavailable' }).waitFor();
+    assert.equal(await pick.isVisible(), false);
 });

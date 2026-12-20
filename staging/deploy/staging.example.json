@@ -1,0 +1,15 @@
+{
+  "origin": "https://exchange.example.net",
+  "bind": "100.64.0.10",
+  "port": 443,
+  "issuer": "https://tenant.example.auth0.com/",
+  "jwksUrl": "https://tenant.example.auth0.com/.well-known/jwks.json",
+  "audience": "https://exchange.example.net/api/sender",
+  "clientId": "",
+  "allowedSenders": [],
+  "androidFingerprints": [],
+  "tlsKey": "/etc/that-one/https.key",
+  "tlsCert": "/etc/that-one/https-fullchain.pem",
+  "capabilityKey": "/etc/that-one/capability.key",
+  "database": "/var/lib/that-one/exchange.sqlite"
+}

@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">THAT ONE</string>
-    <style name="Theme.ThatOne" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#121510</item>
+    <color name="icon_background">#172620</color>
+    <color name="window_background">#FBF8F1</color>
+    <style name="Theme.ThatOne" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
     </style>
 </resources>

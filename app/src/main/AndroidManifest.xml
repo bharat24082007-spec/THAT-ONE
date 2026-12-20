@@ -6,7 +6,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:icon="@drawable/ic_that_one"
+        android:icon="@mipmap/ic_that_one"
         android:label="@string/app_name"
         android:theme="@style/Theme.ThatOne">
         <activity android:name=".MainActivity" android:exported="true">
