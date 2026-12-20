@@ -26,7 +26,12 @@ internal data class ShareSession(
     val expiresAt: Long = 0,
     val revoking: Boolean = false,
     val operation: String? = null,
+    val remoteOwner: String? = null,
+    val remoteOrigin: String? = null,
+    val startedAt: Long = 0,
 ) {
+    val remote get() = remoteOwner != null
+
     companion object {
         fun create(referenceId: UUID, setupKey: String) = ShareSession(
             UUID.randomUUID(), referenceId,
@@ -39,13 +44,16 @@ internal data class ShareSession(
 
 internal class ShareStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "reference-share"))
+    private val secrets = ExchangeSecrets("that-one-remote-link")
 
     @Synchronized
     fun read(): ShareSession? = try {
-        val value = JSONObject(file.openRead().bufferedReader().use { it.readText() })
+        val stored = file.openRead().bufferedReader().use { it.readText() }
+        val value = JSONObject(if (stored.startsWith("{")) stored else secrets.open(stored))
         ShareSession(UUID.fromString(value.getString("id")), UUID.fromString(value.getString("referenceId")),
             value.getString("sender"), value.optional("setupKey"), value.optional("link"),
-            value.getLong("expiresAt"), value.getBoolean("revoking"), value.optional("operation"))
+            value.getLong("expiresAt"), value.getBoolean("revoking"), value.optional("operation"),
+            value.optional("remoteOwner"), value.optional("remoteOrigin"), value.optLong("startedAt"))
     } catch (_: FileNotFoundException) {
         null
     }
@@ -61,9 +69,11 @@ internal class ShareStore(context: Context) {
             .put("id", session.id.toString()).put("referenceId", session.referenceId.toString())
             .put("sender", session.sender).put("setupKey", session.setupKey).put("link", session.link)
             .put("expiresAt", session.expiresAt).put("revoking", session.revoking).put("operation", session.operation)
+            .put("remoteOwner", session.remoteOwner).put("remoteOrigin", session.remoteOrigin).put("startedAt", session.startedAt)
         val stream = file.startWrite()
         try {
-            stream.write(value.toString().toByteArray(Charsets.UTF_8))
+            val text = value.toString()
+            stream.write((if (session.remote) secrets.seal(text) else text).toByteArray(Charsets.UTF_8))
             file.finishWrite(stream)
         } catch (failure: Throwable) {
             file.failWrite(stream)
@@ -96,14 +106,7 @@ internal class PointExchange {
     }
 
     fun point(session: ShareSession, bitmap: Bitmap): Pair<String, UnitPoint>? {
-        val value = request(session, "GET").optJSONObject("point") ?: return null
-        check(value.getInt("schemaVersion") == 1 && value.getString("referenceId") == session.referenceId.toString() &&
-            value.getInt("width") == bitmap.width && value.getInt("height") == bitmap.height)
-        val x = value.get("x") as? Number ?: error("Point has non-numeric coordinates")
-        val y = value.get("y") as? Number ?: error("Point has non-numeric coordinates")
-        val point = UnitPoint(x.toDouble(), y.toDouble())
-        check(point.inBounds())
-        return UUID.fromString(value.getString("operationId")).toString() to point
+        return decodePoint(request(session, "GET"), session, bitmap)
     }
 
     fun revoke(session: ShareSession) {
@@ -155,4 +158,15 @@ internal class PointExchange {
             connection.disconnect()
         }
     }
+}
+
+internal fun decodePoint(reply: JSONObject, session: ShareSession, bitmap: Bitmap): Pair<String, UnitPoint>? {
+    val value = reply.optJSONObject("point") ?: return null
+    check(value.getInt("schemaVersion") == 1 && value.getString("referenceId") == session.referenceId.toString() &&
+        value.getInt("width") == bitmap.width && value.getInt("height") == bitmap.height)
+    val x = value.get("x") as? Number ?: error("Point has non-numeric coordinates")
+    val y = value.get("y") as? Number ?: error("Point has non-numeric coordinates")
+    val point = UnitPoint(x.toDouble(), y.toDouble())
+    check(point.inBounds())
+    return UUID.fromString(value.getString("operationId")).toString() to point
 }

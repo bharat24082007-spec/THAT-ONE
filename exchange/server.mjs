@@ -30,7 +30,7 @@ function check(condition, status, code) {
     if (!condition) throw new RequestError(status, code);
 }
 
-async function readBody(request, limit) {
+export async function readBody(request, limit) {
     const length = Number(request.headers['content-length'] ?? 0);
     check(Number.isSafeInteger(length) && length >= 0 && length <= limit, 413, 'too_large');
     const chunks = [];
@@ -44,7 +44,7 @@ async function readBody(request, limit) {
     return Buffer.concat(chunks, bytes);
 }
 
-function versionedPoint(body) {
+export function versionedPoint(body) {
     let point;
     try {
         point = JSON.parse(body.toString('utf8'));
@@ -59,7 +59,7 @@ function versionedPoint(body) {
     return { schemaVersion, operationId, referenceId, width, height, x, y };
 }
 
-function inspectPng(photo) {
+export function inspectPng(photo) {
     check(photo.length >= 45 && photo.subarray(0, 8).equals(PNG), 415, 'invalid_photo');
     let offset = 8;
     let width, height;

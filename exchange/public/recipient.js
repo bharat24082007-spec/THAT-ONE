@@ -9,10 +9,12 @@ const retry = document.querySelector('#retry');
 const link = location.hash.slice(1).match(/^([0-9a-f-]{36})\.([\w-]{43})$/);
 // Keep the capability in this document's memory. A reload requires reopening the original link.
 if (location.hash) history.replaceState(null, '', location.pathname);
-const path = link && '/api/shares/' + link[1];
+const remote = document.head.dataset.transport === 'remote';
+const path = link && (remote ? '/api/recipient/' : '/api/shares/') + link[1];
 const headers = link && { Authorization: 'Bearer ' + link[2] };
-let reference, point, operation, photoUrl, poll, finished = false;
+let reference, point, operation, photoUrl, poll, localDeadline, csrf, finished = false;
 let submitting = false;
+let checking = false;
 
 function closePhoto() {
     clearInterval(poll);
@@ -37,12 +39,12 @@ function unavailable(error) {
 
 async function request(suffix = '', options = {}) {
     const response = await fetch(path + suffix, {
-        ...options, headers: { ...headers, ...options.headers },
+        ...options, headers: { ...(remote ? {} : headers), ...options.headers },
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) {
         const { error } = await response.json();
-        throw Object.assign(new Error(error), { code: error });
+        throw Object.assign(new Error(error), { code: response.status >= 500 ? 'unavailable_transient' : error });
     }
     return response;
 }
@@ -51,7 +53,11 @@ async function open() {
     if (!path) return unavailable();
     retry.hidden = true;
     try {
+        if (remote && !csrf) {
+            ({ csrf } = await (await request('/session', { method: 'POST', headers })).json());
+        }
         reference = await (await request()).json();
+        localDeadline = performance.now() + (remote ? reference.remainingMs : reference.expiresAt - Date.now());
         if (reference.state === 'confirmed') return end('Point sent', 'The sender can now open the camera.');
         photoUrl = URL.createObjectURL(await (await request('/photo')).blob());
         await new Promise((resolve, reject) => {
@@ -63,9 +69,9 @@ async function open() {
         title.textContent = 'Point it out';
         status.textContent = 'Tap a detail in the photo. You can adjust it before sending.';
         area.hidden = confirm.hidden = false;
-        poll = setInterval(checkActive, 1500);
+        poll = setInterval(checkActive, remote ? 3000 : 1500);
     } catch (error) {
-        if (error.code) return unavailable(error.code);
+        if (error.code && !['try_later', 'unavailable_transient'].includes(error.code)) return unavailable(error.code);
         closePhoto();
         title.textContent = 'Couldn’t open photo';
         status.textContent = 'Check the connection and try again.';
@@ -74,13 +80,16 @@ async function open() {
 }
 
 async function checkActive() {
-    if (finished || submitting) return;
-    if (Date.now() >= reference.expiresAt) return unavailable('expired');
+    if (finished || submitting || checking) return;
+    if (performance.now() >= localDeadline) return unavailable('expired');
+    checking = true;
     try {
         const current = await (await request()).json();
         if (current.state === 'confirmed') end('Point sent', 'The sender can now open the camera.');
     } catch (error) {
-        if (error.code && error.code !== 'try_later') unavailable(error.code);
+        if (error.code && !['try_later', 'unavailable_transient'].includes(error.code)) unavailable(error.code);
+    } finally {
+        checking = false;
     }
 }
 
@@ -118,12 +127,13 @@ confirm.addEventListener('click', async () => {
         operation = { schemaVersion, referenceId, width, height, ...point, operationId: crypto.randomUUID() };
     }
     try {
-        await request('/point', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        await request('/point', { method: 'POST', headers: { 'Content-Type': 'application/json',
+            ...(remote ? { 'X-CSRF-Token': csrf } : {}) },
             body: JSON.stringify(operation) });
         end('Point sent', 'The sender can now open the camera.');
     } catch (error) {
         if (error.code === 'already_confirmed') end('Point already sent', 'The sender has a confirmed point.');
-        else if (error.code && error.code !== 'try_later') unavailable(error.code);
+        else if (error.code && !['try_later', 'unavailable_transient'].includes(error.code)) unavailable(error.code);
         else {
             status.textContent = 'Couldn’t confirm delivery. Retry to send the same point.';
             confirm.disabled = false;

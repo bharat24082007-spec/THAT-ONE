@@ -1,6 +1,7 @@
 package com.thatone.app
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -17,6 +18,8 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -39,12 +42,20 @@ data class Workspace(
     val shareOpen: Boolean = false,
     val sharePendingDeletion: Boolean = false,
     val pointReceived: Boolean = false,
+    val shareRemote: Boolean = false,
+    val shareExpiresAt: Long? = null,
+    val uploadProgress: Float? = null,
+    val senderSignedIn: Boolean = false,
 )
 
 class ReferenceModel(application: Application) : AndroidViewModel(application) {
     private val store = ReferenceStore(application)
     private val shareStore = ShareStore(application)
     private val exchange = PointExchange()
+    private val senderAuth = SenderAuth(application)
+    private val remoteExchange = RemoteExchange(senderAuth)
+    private var senderSubject: String? = null
+    private var upload: Job? = null
     private var share: ShareSession? = null
     private val state = MutableStateFlow(Workspace(loading = true))
     private var restoring = true
@@ -63,6 +74,7 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
             share = savedShare
             if (share?.referenceId != restored?.id) share = share?.copy(revoking = true, link = null)
             state.value = restored?.toWorkspace() ?: Workspace()
+            if (SenderAuth.configured) senderSubject = runCatching { senderAuth.signedInSubject() }.getOrNull()
             showShare()
             val uri = pendingImport
             val destination = pendingCamera
@@ -159,7 +171,7 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         val bitmap = current.reference ?: return
         val referenceId = current.referenceId ?: return
         val previous = share
-        if (current.loading || previous?.revoking == true || previous?.link != null) return
+        if (current.loading || previous?.revoking == true || previous?.link != null || previous?.remote == true) return
         if (previous != null && System.currentTimeMillis() >= previous.expiresAt) {
             revokeShare()
             return
@@ -193,6 +205,90 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun signInIntent() = senderAuth.signInIntent()
+
+    fun finishSignIn(result: Intent) {
+        if (state.value.loading) return
+        runOperation("Couldn’t sign in. Check the connection and use the sender account for this link.") {
+            senderSubject = senderAuth.finish(result, share?.remoteOwner)
+            state.update { it.copy(loading = false) }
+            showShare()
+        }
+    }
+
+    fun signOut() {
+        if (state.value.loading || share?.remote == true) return
+        runOperation("Couldn’t clear the sender session. Try again.") {
+            senderAuth.signOut()
+            senderSubject = null
+            state.update { it.copy(loading = false) }
+            showShare()
+        }
+    }
+
+    fun shareRemoteReference() {
+        val current = state.value
+        val bitmap = current.reference ?: return
+        val referenceId = current.referenceId ?: return
+        val subject = senderSubject ?: return
+        val previous = share
+        if (current.loading || (previous != null && (!previous.remote || previous.revoking ||
+                previous.link != null || previous.referenceId != referenceId))) return
+        val now = System.currentTimeMillis()
+        if (previous != null && now >= previous.startedAt + 600_000) {
+            revokeShare()
+            return
+        }
+        val pending = previous ?: ShareSession(UUID.randomUUID(), referenceId, "", remoteOwner = subject,
+            remoteOrigin = BuildConfig.STAGING_ORIGIN, startedAt = now)
+        state.update { it.copy(uploadProgress = 0f) }
+        upload = runOperation("Upload interrupted. Retry the link or revoke it.") {
+            try {
+                withContext(Dispatchers.IO) { shareStore.write(pending) }
+                share = pending
+                showShare()
+                val published = remoteExchange.publish(pending, bitmap) { progress ->
+                    state.update { if (it.uploadProgress == null) it else it.copy(uploadProgress = progress) }
+                }
+                withContext(Dispatchers.IO) { shareStore.write(published) }
+                share = published
+                showShare()
+            } catch (_: SenderSignInRequired) {
+                senderSubject = null
+                showShare()
+                state.update { it.copy(shareStatus = "Sign in again to retry the link.") }
+            } catch (error: ExchangeFailure) {
+                val message = when (error.status) {
+                    401 -> "Sender access unavailable. Check your staging account."
+                    410 -> "Link expired or the phone clock differs from the service. Revoke it to start again."
+                    413, 415 -> "The service couldn’t accept this photo. Revoke the link to start again."
+                    429, 503 -> "The service is busy or the share limit is reached. Try again later."
+                    else -> "Couldn’t set up the link. Retry or revoke it."
+                }
+                state.update { it.copy(shareStatus = message) }
+            } catch (_: javax.net.ssl.SSLException) {
+                state.update { it.copy(shareStatus = "The staging certificate couldn’t be verified.") }
+            } finally {
+                state.update { it.copy(loading = false, uploadProgress = null) }
+            }
+        }
+    }
+
+    fun cancelUpload() {
+        val active = upload?.takeIf { it.isActive } ?: return
+        upload = null
+        viewModelScope.launch {
+            active.cancelAndJoin()
+            // A cancelled write may already have reached disk or the service.
+            try {
+                share = withContext(Dispatchers.IO) { shareStore.read() }
+                if (share != null) revokeShare() else showShare()
+            } catch (_: Exception) {
+                state.update { it.copy(shareStatus = "Couldn’t reload the saved link. Retry or revoke it.") }
+            }
+        }
+    }
+
     fun revokeShare() {
         if (state.value.loading) return
         val pending = share?.copy(revoking = true, link = null) ?: return
@@ -210,25 +306,50 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
         if (current.loading) return
         if (session.revoking) {
             try {
-                withContext(Dispatchers.IO) { exchange.revoke(session) }
+                if (session.remote) remoteExchange.revoke(session)
+                else withContext(Dispatchers.IO) { exchange.revoke(session) }
                 if (share == session && !state.value.loading) forgetShare("Link revoked.")
+            } catch (_: SenderSignInRequired) {
+                senderSubject = null
+                if (share == session) state.update {
+                    it.copy(senderSignedIn = false, shareStatus = "Sign in again to finish revoking the link.")
+                }
+            } catch (error: ExchangeFailure) {
+                if (error.status == 401 && share == session) {
+                    senderSubject = null
+                    state.update { it.copy(senderSignedIn = false, shareStatus = "Sign in again to finish revoking the link.") }
+                }
             } catch (_: IOException) {
                 // Keep the sender capability on disk so revocation is retryable after reconnecting.
             }
             return
         }
-        if (session.link == null && System.currentTimeMillis() >= session.expiresAt) {
+        if (!session.remote && session.link == null && System.currentTimeMillis() >= session.expiresAt) {
             revokeShare()
             return
         }
         if (session.link == null || session.operation != null || current.page != Page.Select ||
             current.referenceId != session.referenceId || current.reference == null) return
         val response = try {
-            withContext(Dispatchers.IO) { exchange.point(session, current.reference) }
+            if (session.remote) remoteExchange.point(session, current.reference)
+            else withContext(Dispatchers.IO) { exchange.point(session, current.reference) }
+        } catch (_: SenderSignInRequired) {
+            senderSubject = null
+            if (share == session) state.update {
+                it.copy(senderSignedIn = false, shareStatus = "Sign in again to check for a point.")
+            }
+            return
         } catch (error: ExchangeFailure) {
             if (share == session && !state.value.loading && (error.status == 410 || error.status == 404)) {
                 forgetShare(if (error.reason == "expired") "Link expired." else "Link unavailable.")
             }
+            if (share == session && error.status == 401) {
+                senderSubject = null
+                state.update { it.copy(senderSignedIn = false, shareStatus = "Sender access unavailable. Sign in again.") }
+            }
+            return
+        } catch (_: javax.net.ssl.SSLException) {
+            if (share == session) state.update { it.copy(shareStatus = "The staging certificate couldn’t be verified.") }
             return
         } catch (_: IOException) {
             if (share == session && !state.value.loading) state.update { it.copy(shareStatus = "Waiting for the private service…") }
@@ -251,9 +372,9 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
             val completed = session.copy(operation = operation)
             withContext(Dispatchers.IO) {
                 store.write(SavedReference(session.referenceId, current.reference, point.takeIf { issue == null }))
-                shareStore.write(completed)
+                shareStore.write(completed.copy(link = if (completed.remote) null else completed.link))
             }
-            share = completed
+            share = completed.copy(link = if (completed.remote) null else completed.link)
             state.update { it.copy(selection = point.takeIf { issue == null }, loading = false, error = issue?.message()) }
             showShare()
         }
@@ -273,6 +394,9 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
                 shareLink = session?.link,
                 shareOpen = session != null && !session.revoking,
                 sharePendingDeletion = session?.revoking == true,
+                shareRemote = session?.remote == true,
+                shareExpiresAt = session?.takeIf { it.link != null }?.expiresAt,
+                senderSignedIn = senderSubject != null,
                 pointReceived = session?.operation != null && it.selection != null,
                 shareStatus = when {
                     session == null -> null
@@ -299,9 +423,9 @@ class ReferenceModel(application: Application) : AndroidViewModel(application) {
 
     private fun SavedReference.toWorkspace() = Workspace(Page.Select, bitmap, selection, referenceId = id)
 
-    private fun runOperation(message: String, operation: suspend () -> Unit) {
+    private fun runOperation(message: String, operation: suspend () -> Unit): Job {
         state.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 operation()
             } catch (error: CancellationException) {

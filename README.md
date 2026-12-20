@@ -1,12 +1,12 @@
 # THAT ONE
 
-**Point from anywhere.** · 0.4.0-dev · Experimental
+**Point from anywhere.** · 0.5.0-dev · Experimental
 
-[Download the Phase 4 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.4.0-dev/THAT-ONE-0.4.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.4.0-dev/THAT-ONE-0.4.0-dev.apk.sha256)
+[Download the Phase 5 debug APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.5.0-dev/THAT-ONE-0.5.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.5.0-dev/THAT-ONE-0.5.0-dev.apk.sha256)
 
 Capture or import a reference photo, tap a distinctive point, and aim the rear camera at the scene. A ring marks the point when successive frames agree. The ring disappears as soon as a processed frame fails validation, when tracking expires, or when the camera pauses.
 
-The debug build can also share the reference with a browser via a private loopback service. The recipient chooses a point and confirms it. Android verifies the returned point against the saved reference before opening the camera. [Private exchange setup](docs/PRIVATE-EXCHANGE.md)
+A staging-configured build lets an authenticated sender share a temporary HTTPS link. The recipient opens it in a browser, adjusts the point, and confirms. Android checks the returned point against the saved photo and runs the normal reference quality check. The downloadable debug APK supports offline use and the USB loopback exchange. Build with your approved staging host and OIDC configuration to enable HTTPS sharing. [Staging setup](docs/STAGING.md) · [Loopback exchange](docs/PRIVATE-EXCHANGE.md)
 
 When the camera needs more evidence, choose **Compare photo** to see the saved point and a close-up alongside the live preview. The comparison rings appear on the reference images. **Try automatic** returns to live matching with fresh confirmation.
 
@@ -22,7 +22,7 @@ Start with a textured, flat subject such as a printed label. Select a distinctiv
 
 ## Build and install
 
-Install the Android SDK Platform 37, Build Tools 36.0.0, and Platform Tools. The checked-in Gradle 9.7.1 wrapper verifies its distribution checksum. This checkpoint used JDK 25 to run Gradle and targets JVM 17 bytecode. The prototype targets Android 16 and can be installed on API 24 or later. The universal debug build bundles ARM and x86 OpenCV libraries. Use a rear camera for capture and relocation.
+Install Android SDK Platform 37, Build Tools 36.0.0, Platform Tools, and JDK 17. The checked-in Gradle 9.7.1 wrapper verifies its distribution checksum. The prototype targets Android 16 and can be installed on API 24 or later. The universal debug build bundles ARM and x86 OpenCV libraries. Use a rear camera for capture and relocation.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
@@ -36,6 +36,8 @@ On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Connected tests 
 ## Project records
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Phase 5 exchange and security verification](docs/PHASE-5-RESULTS.md)
+- [Private HTTPS staging and hosting comparison](docs/STAGING.md)
 - [Research and dependency review](docs/RESEARCH.md)
 - [Phase 4 camera and assisted recovery evidence](docs/PHASE-4-RESULTS.md)
 - [Phase 3 verification and outstanding issues](docs/PHASE-3-RESULTS.md)

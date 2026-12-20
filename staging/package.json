@@ -1,0 +1,14 @@
+{
+  "name": "that-one-private-staging",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.14.0" },
+  "scripts": {
+    "start": "node start.mjs",
+    "test": "node --test staging.test.mjs",
+    "test:browser": "node --test browser.test.mjs",
+    "fixture": "node fixture.mjs"
+  },
+  "dependencies": { "jose": "^6.2.3" },
+  "devDependencies": { "oidc-provider": "^9.8.0", "playwright-core": "1.66.1" }
+}

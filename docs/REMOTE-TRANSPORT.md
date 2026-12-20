@@ -1,6 +1,6 @@
 # Remote point exchange design
 
-Phase 4 keeps the development service bound to loopback. This document proposes a separate private staging service for review. The recipient workflow remains one photo, one point, one confirmation.
+Phase 4 keeps the development service bound to loopback. This document records the original remote design and the controlled two-device verification plan. Phase 5 implements a separate private HTTPS staging profile. Its deployment, in-database image storage, actual limits, and verification are in [Private HTTPS staging](STAGING.md) and [Phase 5 results](PHASE-5-RESULTS.md).
 
 ## Request path and access
 

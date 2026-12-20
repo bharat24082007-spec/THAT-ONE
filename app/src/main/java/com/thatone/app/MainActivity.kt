@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -79,10 +80,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.thatone.vision.TrackingState
 import com.thatone.vision.UnitPoint
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: ReferenceModel by viewModels()
@@ -108,13 +111,30 @@ class MainActivity : ComponentActivity() {
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
         var confirmShare by remember { mutableStateOf(false) }
         var linkCopied by remember(workspace.shareLink) { mutableStateOf(false) }
-        val sharingEnabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val loopbackEnabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val remoteEnabled = SenderAuth.configured
+        val sharingEnabled = loopbackEnabled || remoteEnabled
+        var localShare by remember { mutableStateOf(!remoteEnabled) }
+        val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (it.resultCode == RESULT_OK) it.data?.let(model::finishSignIn)
+        }
+        val signIn: () -> Unit = {
+            lifecycleScope.launch {
+                try {
+                    authLauncher.launch(model.signInIntent())
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    model.cameraError("Couldn’t open sender sign-in. Check the staging connection.")
+                }
+            }
+        }
         if (sharingEnabled && (workspace.shareOpen || workspace.sharePendingDeletion)) {
             LaunchedEffect(model) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     while (true) {
                         model.refreshShare()
-                        delay(1600)
+                        delay(if (workspace.shareRemote) 4000 else 1600)
                     }
                 }
             }
@@ -126,16 +146,31 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Share this photo?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Anyone with the link on the private test setup can view this photo and send one point. " +
-                            "The link expires in 10 minutes. You can revoke it at any time.")
-                        OutlinedTextField(setupKey, { setupKey = it }, singleLine = true,
-                            label = { Text("Private setup key") }, visualTransformation = PasswordVisualTransformation())
+                        Text("Anyone with the link who can reach the staging service can view or copy this photo " +
+                            "and send one point. The link expires in 10 minutes. You can revoke it at any time.")
+                        if (localShare) {
+                            OutlinedTextField(setupKey, { setupKey = it }, singleLine = true,
+                                label = { Text("Private setup key") }, visualTransformation = PasswordVisualTransformation())
+                        } else if (workspace.senderSignedIn) {
+                            TextButton(onClick = model::signOut, enabled = !workspace.loading) { Text("Sign out on this phone") }
+                        }
+                        if (loopbackEnabled && remoteEnabled) {
+                            TextButton(onClick = { localShare = !localShare }) {
+                                Text(if (localShare) "Use HTTPS staging" else "Use USB development service")
+                            }
+                        }
+                        if (!localShare && workspace.error != null) Text(checkNotNull(workspace.error))
                     }
                 },
                 confirmButton = { TextButton(onClick = {
-                    confirmShare = false
-                    model.shareReference(setupKey)
-                }, enabled = setupKey.isNotBlank()) { Text("Share photo") } },
+                    if (!localShare && !workspace.senderSignedIn) signIn()
+                    else {
+                        confirmShare = false
+                        if (localShare) model.shareReference(setupKey) else model.shareRemoteReference()
+                    }
+                }, enabled = !workspace.loading && (!localShare || setupKey.isNotBlank())) {
+                    Text(if (!localShare && !workspace.senderSignedIn) "Sign in to share" else "Share photo")
+                } },
                 dismissButton = { TextButton(onClick = { confirmShare = false }) { Text("Cancel") } },
             )
         }
@@ -200,6 +235,9 @@ class MainActivity : ComponentActivity() {
 
                 if (workspace.page == Page.Home && workspace.shareStatus != null) {
                     Text(checkNotNull(workspace.shareStatus), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (workspace.shareRemote && !workspace.senderSignedIn && workspace.sharePendingDeletion && remoteEnabled) {
+                        TextButton(onClick = signIn) { Text("Sign in") }
+                    }
                 }
                 key(workspace.page) {
                     when (workspace.page) {
@@ -246,29 +284,50 @@ class MainActivity : ComponentActivity() {
                             ReferencePhoto(checkNotNull(workspace.reference),
                                 workspace.selection.takeUnless { workspace.shareOpen && !workspace.pointReceived },
                                 model::select, Modifier.weight(1f))
-                            if (!workspace.pointReceived) workspace.shareStatus?.let {
+                            if (!workspace.pointReceived || workspace.sharePendingDeletion) workspace.shareStatus?.let {
                                 Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (workspace.shareRemote && !workspace.pointReceived) workspace.shareExpiresAt?.let {
+                                val expiry = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(it)
+                                Text("Link expires at $expiry", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            workspace.uploadProgress?.let { progress ->
+                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                Text(if (progress >= 1f) "Waiting for the service…" else "Uploading photo…")
+                                TextButton(onClick = model::cancelUpload) { Text("Cancel upload") }
                             }
                             if (workspace.error != null) CameraNotice(checkNotNull(workspace.error))
                             if (sharingEnabled) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (!workspace.pointReceived) OutlinedButton(
+                                    if (!workspace.pointReceived || workspace.sharePendingDeletion &&
+                                        workspace.shareRemote && !workspace.senderSignedIn) OutlinedButton(
                                         onClick = {
                                             val link = workspace.shareLink
-                                            if (link != null) {
+                                            if (workspace.shareRemote && !workspace.senderSignedIn) signIn()
+                                            else if (link != null && workspace.shareRemote) {
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, link)
+                                                }
+                                                startActivity(Intent.createChooser(send, "Share photo link"))
+                                            } else if (link != null) {
                                                 val clip = ClipData.newPlainText("THAT ONE link", link)
                                                 clip.description.extras = android.os.PersistableBundle().apply {
                                                     putBoolean("android.content.extra.IS_SENSITIVE", true)
                                                 }
                                                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
                                                 linkCopied = true
-                                            } else if (workspace.shareOpen) model.shareReference("")
+                                            } else if (workspace.shareOpen) {
+                                                if (workspace.shareRemote) model.shareRemoteReference() else model.shareReference("")
+                                            }
                                             else confirmShare = true
                                         },
-                                        enabled = !workspace.loading && !workspace.sharePendingDeletion,
+                                        enabled = !workspace.loading && (!workspace.sharePendingDeletion ||
+                                            workspace.shareRemote && !workspace.senderSignedIn && remoteEnabled),
                                         modifier = Modifier.weight(1f),
-                                    ) { Text(if (workspace.shareLink != null) {
-                                        if (linkCopied) "Link copied" else "Copy link"
+                                    ) { Text(if (workspace.shareRemote && !workspace.senderSignedIn) "Sign in"
+                                    else if (workspace.shareLink != null) {
+                                        if (workspace.shareRemote) "Share link" else if (linkCopied) "Link copied" else "Copy link"
                                     } else if (workspace.shareOpen) "Retry link" else "Share") }
                                     if (workspace.shareOpen) {
                                         TextButton(onClick = model::revokeShare, enabled = !workspace.loading) { Text("Revoke link") }
