@@ -2,10 +2,12 @@
 
 ## Install on Android
 
-1. Download **THAT-ONE-0.6.0-dev.apk** and **THAT-ONE-0.6.0-dev.apk.sha256** from the [experimental release](https://github.com/bharat24082007-spec/THAT-ONE/releases/tag/v0.6.0-dev). Use an Android 7.0 or newer phone with a rear camera.
-2. On your computer, run `Get-FileHash .\THAT-ONE-0.6.0-dev.apk -Algorithm SHA256` in PowerShell. On Linux use `sha256sum THAT-ONE-0.6.0-dev.apk`. On macOS use `shasum -a 256 THAT-ONE-0.6.0-dev.apk`. Compare the full digest with the downloaded checksum before installing.
-3. Open the APK on your phone. If prompted, allow installs from the app you use to open it. Turn that permission off when you finish. With ADB on an authorized test phone, you can also run `adb install -r THAT-ONE-0.6.0-dev.apk`.
+1. Download **THAT-ONE-0.7.0-dev.apk** and **THAT-ONE-0.7.0-dev.apk.sha256** supplied with this experimental checkpoint. Use an Android 7.0 or newer phone with a rear camera.
+2. On your computer, run `Get-FileHash .\THAT-ONE-0.7.0-dev.apk -Algorithm SHA256` in PowerShell. On Linux use `sha256sum THAT-ONE-0.7.0-dev.apk`. On macOS use `shasum -a 256 THAT-ONE-0.7.0-dev.apk`. Compare the full digest with the downloaded checksum before installing.
+3. Open the APK on your phone. If prompted, allow installs from the app you use to open it. Turn that permission off when you finish. With ADB on an authorized test phone, you can also run `adb install -r THAT-ONE-0.7.0-dev.apk`.
 4. Open **THAT ONE**. Choose a photo from your library or allow camera access when prompted.
+
+See [installation and compatibility](INSTALLATION.md) for APK options and update instructions.
 
 ## Reproduce the demo
 
@@ -14,6 +16,8 @@
 3. Choose **Find point** and aim the rear camera at the original scene. Hold still briefly. When the app finds a match, the ring marks the detail. Cover it, then uncover it and observe the response. For formal camera scoring, use the [physical protocol](PHYSICAL-TEST.md).
 4. Move away from the scene and choose **Compare photo**. Use the saved overview and close-up to line up the live image. **Try automatic** restores live checking.
 5. Turn off the link if you shared one, then delete the saved photo. Reopen the app to confirm deletion.
+
+See the [two-device demonstration](TWO-DEVICE-DEMO.md) if you are rehearsing with a recipient.
 
 ## Privacy
 
@@ -30,3 +34,7 @@ The app keeps one saved photo and point on this phone. Automatic Find and Compar
 | Link expired or turned off | Ask the sender for a new link. If you refreshed a valid recipient page, reopen the original link. |
 | Link revocation pending | Reconnect and open THAT ONE. For HTTPS sharing, sign back in if requested so the app can finish. |
 | Android rejects the APK update | A prior build may have a different signing key. Keep it if you need its saved photo. Use a separate test device or ask the build owner for a matching-key update. |
+
+## Known limitations
+
+Automatic Find works best on a sharp, well-lit, textured detail in its original surroundings. Motion blur, glare, occlusion, changes in viewpoint and moved objects can prevent a match. Identical objects in the same pose may look the same to the camera. Take another photo when the scene has changed or use **Compare photo** to align it yourself. Compare provides a saved image and close-up for manual alignment. The experimental download supports offline evaluation. Remote use requires the approved pilot build and environment.

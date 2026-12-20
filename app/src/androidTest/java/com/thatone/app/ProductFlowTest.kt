@@ -63,6 +63,14 @@ class ProductFlowTest {
                 assertEquals(point, saved.selection)
                 saved.bitmap.recycle()
 
+                if (Build.VERSION.SDK_INT >= 30) {
+                    movePointRight(waitFor { it.stateDescription?.toString() == "Point 42 percent from left, 58 percent from top" })
+                    waitFor { it.text?.toString() == "Use more even light and take another photo." }
+                    val rejected = waitFor { it.stateDescription?.toString() == "Attempted point 46 percent from left, 58 percent from top" }
+                    movePointRight(rejected)
+                    waitFor { it.stateDescription?.toString() == "Attempted point 50 percent from left, 58 percent from top" }
+                }
+
                 click("Delete photo")
                 waitFor { it.text?.toString() == "Delete saved photo?" }
                 click("Delete")
@@ -88,6 +96,11 @@ class ProductFlowTest {
         for (direction in listOf("left", "right", "up", "down")) {
             assertTrue(photo.actionList.any { it.label?.toString() == "Move point " + direction })
         }
+    }
+
+    private fun movePointRight(photo: AccessibilityNodeInfo) {
+        val action = photo.actionList.single { it.label?.toString() == "Move point right" }
+        assertTrue(photo.performAction(action.id))
     }
 
     private fun click(text: String) {

@@ -9,6 +9,7 @@ val oidcClientId = providers.gradleProperty("thatOneOidcClientId").orElse("").ge
 val oidcAudience = providers.gradleProperty("thatOneOidcAudience").orElse("").get()
 val oidcAudienceParameter = providers.gradleProperty("thatOneOidcAudienceParameter").orElse("audience").get()
 val isolatedDebug = providers.gradleProperty("thatOneIsolatedDebug").orNull == "true"
+val abiSplits = providers.gradleProperty("thatOneAbiSplits").orNull == "true"
 val rehearsal = providers.gradleProperty("thatOneRehearsal").orNull == "true"
 val hostName = Regex("[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+")
 val loopback = Regex("(?i)(localhost(?:\\..*)?|.*\\.localhost|127(?:\\..*)?)")
@@ -47,8 +48,8 @@ android {
         applicationId = "com.thatone.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0-dev"
+        versionCode = 8
+        versionName = "0.7.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["appAuthRedirectScheme"] = "https"
         manifestPlaceholders["thatOneAppLinkHost"] = appLinkHost
@@ -59,6 +60,16 @@ android {
         buildConfigField("String", "OIDC_CLIENT_ID", groovy.json.JsonOutput.toJson(oidcClientId))
         buildConfigField("String", "OIDC_AUDIENCE", groovy.json.JsonOutput.toJson(oidcAudience))
         buildConfigField("String", "OIDC_AUDIENCE_PARAMETER", groovy.json.JsonOutput.toJson(oidcAudienceParameter))
+    }
+    if (abiSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                isUniversalApk = true
+            }
+        }
     }
     buildFeatures {
         compose = true

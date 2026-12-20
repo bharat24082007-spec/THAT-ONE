@@ -25,13 +25,28 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class WorkspaceTest {
     @Test fun launchesHomeAndRequiresAReferenceBeforeLocating() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                assertTrue(activity.window.decorView.isShown)
-                val model = ViewModelProvider(activity)[ReferenceModel::class.java]
-                model.openCamera(Page.Locate)
-                assertEquals(Page.Home, model.workspace.value.page)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = ReferenceStore(context)
+        val shares = ShareStore(context)
+        val priorReference = store.read()
+        val priorShare = shares.read()
+        try {
+            store.delete()
+            shares.write(null)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    assertTrue(activity.window.decorView.isShown)
+                    val model = ViewModelProvider(activity)[ReferenceModel::class.java]
+                    model.openCamera(Page.Locate)
+                    assertEquals(Page.Home, model.workspace.value.page)
+                }
             }
+        } finally {
+            if (priorReference != null) {
+                store.write(priorReference)
+                priorReference.bitmap.recycle()
+            }
+            shares.write(priorShare)
         }
     }
 

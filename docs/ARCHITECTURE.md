@@ -4,7 +4,8 @@
 | --- | --- |
 | `:app` | Compose screens, Android photo picker, permission prompts, CameraX session, preview mapping, and UI state. |
 | `:vision` | OpenCV reference preparation, frame matching, geometric and appearance checks, and the temporal gate. |
-| `exchange/` | Private in-memory HTTP exchange and the recipient's browser page. |
+| `exchange/` | Workstation-only in-memory HTTP rehearsal and the shared recipient browser page. |
+| `staging/` | Private HTTPS exchange with OIDC sender authentication, SQLite retention and the same recipient page. |
 
 ```mermaid
 flowchart LR
@@ -30,7 +31,7 @@ The upright viewport crop defines the analyzer's normalized coordinate system. O
 
 **Compare photo** leaves that preview bound and stops admitting matcher work. Its full-image and detail rings use the saved normalized point projected into their own reference-image rectangles. The automatic gate issues a new session ticket after mode changes, lifecycle starts, or a camera rebind. Results from prior tickets cannot draw an overlay. Stopping, switching modes, and camera failures clear the current overlay. Returning to automatic matching requires three fresh, nearby results.
 
-In the debug app, sharing writes a separate private record so the sender can retry an interrupted upload or revocation after restarting. A confirmed browser point passes reference ID, dimensions and point-quality validation before the app enables the live workflow. The server clears its photo after submission, revocation or expiry. See the [private exchange setup](PRIVATE-EXCHANGE.md).
+In a configured sharing build, sharing writes a separate private record so the sender can retry an interrupted upload or revocation after restarting. A confirmed browser point passes reference ID, dimensions and point-quality validation before the app enables the live workflow. The server clears its photo after submission, revocation or expiry. See the [private exchange setup](PRIVATE-EXCHANGE.md).
 
 ## Phase 2 match acceptance
 

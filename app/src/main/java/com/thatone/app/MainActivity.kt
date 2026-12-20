@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     PhotoLayout(title, description, bitmap,
                                         workspace.selection.takeUnless { workspace.shareOpen && !workspace.pointReceived },
-                                        if (!workspace.shareOpen && !workspace.loading) model::select else null) {
+                                        if (!workspace.shareOpen) model::select else null) {
                                         notices()
                                         workspace.shareStatus?.takeIf {
                                             it != "Waiting for a point…" && it != "Point received."
@@ -464,16 +464,21 @@ private fun ReferencePhoto(bitmap: Bitmap, selection: UnitPoint?, select: ((Unit
         val width = minOf(maxWidth, maxHeight * aspect)
         val height = width / aspect
         val center = UnitPoint(.5, .5)
-        val origin = selection ?: center
-        val move = { dx: Double, dy: Double ->
-            checkNotNull(select)(UnitPoint((origin.x + dx).coerceIn(0.0, 1.0), (origin.y + dy).coerceIn(0.0, 1.0)))
+        var attempted by remember(bitmap, selection) { mutableStateOf<UnitPoint?>(null) }
+        val choose = { point: UnitPoint ->
+            attempted = point
+            checkNotNull(select)(point)
             true
+        }
+        val move = { dx: Double, dy: Double ->
+            val origin = attempted ?: selection ?: center
+            choose(UnitPoint((origin.x + dx).coerceIn(0.0, 1.0), (origin.y + dy).coerceIn(0.0, 1.0)))
         }
         val input = if (select == null) Modifier else Modifier
             .onKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (it.key) {
-                    Key.Enter, Key.DirectionCenter, Key.Spacebar -> { select(selection ?: center); true }
+                    Key.Enter, Key.DirectionCenter, Key.Spacebar -> choose(attempted ?: selection ?: center)
                     Key.DirectionLeft -> move(-.04, 0.0)
                     Key.DirectionRight -> move(.04, 0.0)
                     Key.DirectionUp -> move(0.0, -.04)
@@ -485,19 +490,21 @@ private fun ReferencePhoto(bitmap: Bitmap, selection: UnitPoint?, select: ((Unit
             .pointerInput(bitmap, select) {
                 detectTapGestures { tap ->
                     if (size.width > 0 && size.height > 0) {
-                        select(UnitPoint(tap.x.toDouble() / size.width, tap.y.toDouble() / size.height))
+                        choose(UnitPoint(tap.x.toDouble() / size.width, tap.y.toDouble() / size.height))
                     }
                 }
             }
         Box(Modifier.size(width, height).testTag("reference-photo").then(input).semantics {
             contentDescription = if (select != null) "Reference photo. Choose a point." else "Reference photo"
-            selection?.let {
+            val described = attempted.takeIf { select != null } ?: selection
+            described?.let {
                 val x = (it.x * 100).roundToInt()
                 val y = (it.y * 100).roundToInt()
-                stateDescription = "Point $x percent from left, $y percent from top"
+                val label = if (it != selection) "Attempted point" else "Point"
+                stateDescription = "$label $x percent from left, $y percent from top"
             }
             if (select != null) {
-                onClick("Select center") { select(center); true }
+                onClick("Select center") { choose(center) }
                 customActions = listOf(
                     CustomAccessibilityAction("Move point left") { move(-.04, 0.0) },
                     CustomAccessibilityAction("Move point right") { move(.04, 0.0) },

@@ -4,14 +4,15 @@
 
 Take or choose a photo, share it so someone can point to a detail, then find that detail in the original scene with your rear camera. You can also choose a point yourself and find it offline.
 
-**0.6.0-dev · Experimental Android build**
+**0.7.0-dev · Experimental Android build**
 
-[Release and downloads](https://github.com/bharat24082007-spec/THAT-ONE/releases/tag/v0.6.0-dev) · [APK](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.6.0-dev/THAT-ONE-0.6.0-dev.apk) · [SHA-256 checksum](https://github.com/bharat24082007-spec/THAT-ONE/releases/download/v0.6.0-dev/THAT-ONE-0.6.0-dev.apk.sha256)
+Use the APK and checksum supplied with the checkpoint. See the [release decision](docs/PHASE-7-RESULTS.md) for qualification and publication status.
 
 The downloadable APK is for offline evaluation. Remote sharing requires a build configured for the private pilot and an invited sender account. Recipients choose a point in their browser without an account.
 
 - [Installation, privacy, troubleshooting and demo](docs/GETTING-STARTED.md)
-- [Phase 6 results, screenshots and Phase 7 plan](docs/PHASE-6-RESULTS.md)
+- [Installation and compatibility](docs/INSTALLATION.md) · [Two-device demonstration](docs/TWO-DEVICE-DEMO.md)
+- [Phase 7 verification and release decision](docs/PHASE-7-RESULTS.md) · [Phase 6 results and screenshots](docs/PHASE-6-RESULTS.md)
 - [Private HTTPS pilot configuration](docs/STAGING.md) · [Two-device test plan](docs/REMOTE-TRANSPORT.md)
 - [USB rehearsal](docs/PRIVATE-EXCHANGE.md)
 - [Physical smoke test](docs/PHYSICAL-SMOKE-TEST.md) · [Physical qualification protocol](docs/PHYSICAL-TEST.md)
